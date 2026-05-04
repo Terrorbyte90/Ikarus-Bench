@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Background gradient - deep teal to dark -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a5c5f"/>
+      <stop offset="100%" style="stop-color:#0d2e30"/>
+    </linearGradient>
+    
+    <!-- Gold gradient for the figure -->
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#f4d03f"/>
+      <stop offset="50%" style="stop-color:#d4a017"/>
+      <stop offset="100%" style="stop-color:#b8860b"/>
+    </linearGradient>
+    
+    <!-- Glow effect -->
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="1024" height="1024" rx="226" ry="226" fill="url(#bgGrad)"/>
+  
+  <!-- Greek column/pillar pattern in background -->
+  <g opacity="0.1" fill="#f4d03f">
+    <rect x="100" y="200" width="40" height="624" rx="8"/>
+    <rect x="180" y="200" width="40" height="624" rx="8"/>
+    <rect x="804" y="200" width="40" height="624" rx="8"/>
+    <rect x="884" y="200" width="40" height="624" rx="8"/>
+  </g>
+  
+  <!-- Central Greek God Figure - Simplified Profile -->
+  <g filter="url(#glow)">
+    <!-- Head/Helmet (Athena-style helmet) -->
+    <ellipse cx="512" cy="320" rx="80" ry="100" fill="url(#goldGrad)"/>
+    
+    <!-- Helmet crest -->
+    <path d="M 432 280 Q 512 180 592 280" fill="none" stroke="url(#goldGrad)" stroke-width="16" stroke-linecap="round"/>
+    
+    <!-- Face profile (simplified) -->
+    <path d="M 480 300 Q 460 340 470 380 Q 480 400 500 410 Q 520 400 530 380 Q 540 340 520 300" fill="url(#goldGrad)"/>
+    
+    <!-- Body/Torso -->
+    <path d="M 440 420 Q 420 500 400 600 Q 380 700 420 780 L 604 780 Q 644 700 624 600 Q 604 500 584 420 Q 512 380 440 420" fill="url(#goldGrad)"/>
+    
+    <!-- Armor details -->
+    <path d="M 460 480 Q 512 460 564 480" fill="none" stroke="#1a5c5f" stroke-width="4"/>
+    <path d="M 450 540 Q 512 520 574 540" fill="none" stroke="#1a5c5f" stroke-width="4"/>
+    <path d="M 440 600 Q 512 580 584 600" fill="none" stroke="#1a5c5f" stroke-width="4"/>
+  </g>
+  
+  <!-- Lightning bolt (Zeus symbol) - subtle overlay -->
+  <g opacity="0.3" filter="url(#glow)">
+    <path d="M 512 100 L 480 300 L 520 300 L 490 500 L 530 350 L 490 350 Z" fill="#f4d03f"/>
+  </g>
+  
+  <!-- App name "IKARUS" at bottom -->
+  <text x="512" y="900" font-family="Helvetica Neue, Arial, sans-serif" font-size="72" font-weight="bold" fill="#f4d03f" text-anchor="middle" letter-spacing="12">IKARUS</text>
+  
+  <!-- Decorative Greek key pattern at bottom -->
+  <g opacity="0.2" stroke="#f4d03f" stroke-width="3" fill="none">
+    <path d="M 200 940 L 220 940 L 220 920 L 240 920 L 240 940 L 260 940 L 260 920 L 280 920 L 280 940 L 300 940 L 300 920 L 320 920 L 320 940 L 340 940 L 340 920 L 360 920 L 360 940 L 380 940 L 380 920 L 400 920 L 400 940 L 420 940 L 420 920 L 440 920 L 440 940 L 460 940 L 460 920 L 480 920 L 480 940 L 500 940 L 500 920 L 520 920 L 520 940 L 540 940 L 540 920 L 560 920 L 560 940 L 580 940 L 580 920 L 600 920 L 600 940 L 620 940 L 620 920 L 640 920 L 640 940 L 660 940 L 660 920 L 680 920 L 680 940 L 700 940 L 700 920 L 720 920 L 720 940 L 740 940 L 740 920 L 760 920 L 760 940 L 780 940 L 780 920 L 800 920 L 800 940 L 820 940"/>
+  </g>
+</svg>

@@ -1,0 +1,63 @@
+import SwiftUI
+
+struct AppSettings: Codable {
+    var selectedModelId: String
+    var codeModelId: String
+    var imageGenModelId: String
+    var videoGenModelId: String
+    var theme: AppTheme
+    var language: String
+    var voiceId: String
+    var incognitoMode: Bool
+    var pushNotifications: Bool
+    var mapProvider: MapProvider
+    var memoryEnabled: Bool
+    var memorySearchEnabled: Bool
+    var customInstructions: String
+    var profession: String
+    var answerLength: AnswerLength
+    var answerFormat: AnswerFormat
+    var totalCost: Double
+    var dailyCosts: [String: Double]
+    var monthlyCosts: [String: Double]
+    
+    enum AppTheme: String, Codable {
+        case system, light, dark
+    }
+    
+    enum MapProvider: String, Codable {
+        case apple, google
+    }
+    
+    enum AnswerLength: String, Codable {
+        case short, medium, long
+    }
+    
+    enum AnswerFormat: String, Codable {
+        case concise, detailed, structured
+    }
+    
+    static var `default`: AppSettings {
+        AppSettings(
+            selectedModelId: "qwen1.7b",
+            codeModelId: "qwen3.6-plus",
+            imageGenModelId: "gemini-3.1-pro",
+            videoGenModelId: "gemini-3.1-pro",
+            theme: .system,
+            language: "sv",
+            voiceId: "elevenlabs-default",
+            incognitoMode: false,
+            pushNotifications: true,
+            mapProvider: .apple,
+            memoryEnabled: true,
+            memorySearchEnabled: true,
+            customInstructions: "",
+            profession: "",
+            answerLength: .medium,
+            answerFormat: .detailed,
+            totalCost: 0.0,
+            dailyCosts: [:],
+            monthlyCosts: [:]
+        )
+    }
+}

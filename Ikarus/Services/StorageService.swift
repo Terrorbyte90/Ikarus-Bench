@@ -1,0 +1,129 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+class StorageService: ObservableObject {
+    static let shared = StorageService()
+    
+    private let userDefaults = UserDefaults.standard
+    private let settingsKey = "ikarus_settings"
+    private let threadsKey = "ikarus_threads"
+    private let memoriesKey = "ikarus_memories"
+    
+    @Published var settings: AppSettings = .default
+    @Published var threads: [Thread] = []
+    @Published var memories: [MemoryItem] = []
+    
+    private init() {
+        loadSettings()
+        loadThreads()
+        loadMemories()
+    }
+    
+    // MARK: - Settings
+    func loadSettings() {
+        if let data = userDefaults.data(forKey: settingsKey),
+           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            settings = decoded
+        } else {
+            settings = .default
+            saveSettings()
+        }
+    }
+    
+    func saveSettings() {
+        if let encoded = try? JSONEncoder().encode(settings) {
+            userDefaults.set(encoded, forKey: settingsKey)
+        }
+    }
+    
+    // MARK: - Threads
+    func loadThreads() {
+        if let data = userDefaults.data(forKey: threadsKey),
+           let decoded = try? JSONDecoder().decode([Thread].self, from: data) {
+            threads = decoded
+        }
+    }
+    
+    func saveThreads() {
+        if let encoded = try? JSONEncoder().encode(threads) {
+            userDefaults.set(encoded, forKey: threadsKey)
+        }
+    }
+    
+    func addThread(_ thread: Thread) {
+        threads.insert(thread, at: 0)
+        saveThreads()
+    }
+    
+    func updateThread(_ thread: Thread) {
+        if let index = threads.firstIndex(where: { $0.id == thread.id }) {
+            threads[index] = thread
+            saveThreads()
+        }
+    }
+    
+    func deleteThread(_ thread: Thread) {
+        threads.removeAll { $0.id == thread.id }
+        saveThreads()
+    }
+    
+    // MARK: - Memories
+    func loadMemories() {
+        if let data = userDefaults.data(forKey: memoriesKey),
+           let decoded = try? JSONDecoder().decode([MemoryItem].self, from: data) {
+            memories = decoded
+        }
+    }
+    
+    func saveMemories() {
+        if let encoded = try? JSONEncoder().encode(memories) {
+            userDefaults.set(encoded, forKey: memoriesKey)
+        }
+    }
+    
+    func addMemory(_ item: MemoryItem) {
+        memories.insert(item, at: 0)
+        saveMemories()
+    }
+    
+    func deleteMemory(_ item: MemoryItem) {
+        memories.removeAll { $0.id == item.id }
+        saveMemories()
+    }
+    
+    func clearAllMemories() {
+        memories.removeAll()
+        saveMemories()
+    }
+    
+    // MARK: - iCloud Sync
+    func syncToiCloud() {
+        // In production, use NSUbiquitousKeyValueStore and iCloud Documents
+        // For now, just save locally
+        saveSettings()
+        saveThreads()
+        saveMemories()
+    }
+    
+    func syncFromiCloud() {
+        // In production, read from NSUbiquitousKeyValueStore and iCloud Documents
+        loadSettings()
+        loadThreads()
+        loadMemories()
+    }
+}
+
+struct MemoryItem: Identifiable, Codable {
+    let id: String
+    let category: String
+    let content: String
+    let date: Date
+    
+    init(id: String = UUID().uuidString, category: String, content: String, date: Date = Date()) {
+        self.id = id
+        self.category = category
+        self.content = content
+        self.date = date
+    }
+}
