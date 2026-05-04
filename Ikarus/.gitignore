@@ -36,3 +36,7 @@ Package.resolved
 # Secrets (API keys should never be committed)
 *.env
 *.secret
+
+# Large binaries (do not commit to Git)
+*.gguf
+Vendor/llama.xcframework/
