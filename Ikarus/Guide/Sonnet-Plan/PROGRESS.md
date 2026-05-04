@@ -1,82 +1,57 @@
-# IKARUS — IMPLEMENTATIONSPLAN & PROGRESS
+# IKARUS — PROGRESS
 
 > Uppdateras av Claude Sonnet efter varje fas/fil.
 
 ---
 
-## STATUS: FAS 1 KLAR — 5 maj 2026
+## AKTUELL STATUS
 
-### FAS 1 — Analys & Planering ✅
-- [x] Läst User-blueprint.md (89KB designspecifikation)
-- [x] Läst README.md (arkitekturöversikt)
-- [x] Läst AIModel.swift (18 modeller, slugs, priser verifierade)
-- [x] Kartlagt Services/ (10 filer)
-- [x] Kartlagt Models/ (6 filer)
-- [x] Kartlagt Views/ struktur
-- [x] Skapade Sonnet-Plan/ med SELF-INSTRUCTIONS.md och PROGRESS.md
+**FAS 1 KLAR** — 5 maj 2026, 01:27 CEST
 
 ---
 
-## NÄSTA STEG: FAS 2 — Models & Core Services
+## NÄSTA STEG: FAS 2 — Models & Intelligence
 
-### Att göra i FAS 2:
-1. Läs Message.swift, Thread.swift, Settings.swift, CodeModels.swift
-2. Verifiera/uppdatera modellerna
-3. Skapa Intelligence/SystemPrompts.swift
-4. Skapa Intelligence/AgentRouter.swift
-5. Skapa Intelligence/PromptIntelligence.swift
-6. Skapa Intelligence/RepoIndexer.swift
+Läs dessa filer INNAN du skriver:
+1. `Ikarus/Models/AIModel.swift`
+2. `Ikarus/Models/Message.swift`
+3. `Ikarus/Models/Thread.swift`
+4. `Ikarus/Models/Settings.swift`
+5. `Ikarus/Models/CodeModels.swift`
+6. `Ikarus/Models/NewsArticle.swift`
+7. Kolla `Ikarus/Intelligence/` — finns filer?
+8. Kolla `Ikarus/App/IkarusApp.swift`
+9. Kolla `Ikarus/Views/ContentView.swift`
 
----
-
-## FAS 3 — App Entry & ContentView
-- Ej påbörjad
-
-## FAS 4 — Chat-vyn
-- Ej påbörjad
-
-## FAS 5 — Thread-vyn
-- Ej påbörjad
-
-## FAS 6 — Discover-vyn
-- Ej påbörjad
-
-## FAS 7 — Settings-vyn
-- Ej påbörjad
-
-## FAS 8 — Ikarus Code
-- Ej påbörjad
-
-## FAS 9 — Voice Mode
-- Ej påbörjad
-
-## FAS 10 — Memory System
-- Ej påbörjad
-
-## FAS 11 — App Resources & Xcode Config
-- Ej påbörjad
-
-## FAS 12 — Branch & Push
-- Ej påbörjad
+Då implementera Intelligence-lagret:
+- `SystemPrompts.swift`
+- `AgentRouter.swift`
+- `PromptIntelligence.swift`
+- `RepoIndexer.swift`
 
 ---
 
-## FILER SKRIVNA/UPPDATERADE
+## FASER
 
-| Fil | Åtgärd | Status | Datum |
-|-----|--------|--------|-------|
-| Guide/Sonnet-Plan/SELF-INSTRUCTIONS.md | Skapad | ✅ | 5 maj 2026 |
-| Guide/Sonnet-Plan/PROGRESS.md | Skapad | ✅ | 5 maj 2026 |
-| Guide/Sonnet-Plan/DESIGN-SPEC.md | Skapad | ✅ | 5 maj 2026 |
-| Guide/Sonnet-Plan/ARCHITECTURE.md | Skapad | ✅ | 5 maj 2026 |
+| Fas | Namn | Status |
+|-----|------|--------|
+| 1 | Analys & Planering | ✅ KLAR |
+| 2 | Models & Intelligence | ⏳ NÄSTA |
+| 3 | App Entry & ContentView | 🔲 |
+| 4 | Chat-vyn | 🔲 |
+| 5 | Thread-vyn | 🔲 |
+| 6 | Discover-vyn | 🔲 |
+| 7 | Settings-vyn | 🔲 |
+| 8 | Ikarus Code | 🔲 |
+| 9 | Voice Mode | 🔲 |
+| 10 | Memory System | 🔲 |
+| 11 | App Resources & Config | 🔲 |
+| 12 | Branch & Push | 🔲 |
 
 ---
 
-## KÄNDA ISSUES / ATT TÄNKA PÅ
+## LOGG
 
-1. Alla befintliga Views-filer måste läsas INNAN de skrivs över
-2. SHA måste hämtas för varje befintlig fil som ska uppdateras
-3. Modell-ikoner (assets) måste skapas för: claude, gemini, chatgpt, deepseek, qwen, grok, llama, kimi, minimax
-4. Memory/ mappen finns inte ännu — måste skapas
-5. App/ mappen innehåll okänt — måste läsas
-6. Supporting/ (Info.plist) okänt — måste kontrolleras
+| Datum | Åtgärd |
+|-------|--------|
+| 2026-05-05 01:27 | FAS 1 klar — Sonnet-Plan/ skapad |
