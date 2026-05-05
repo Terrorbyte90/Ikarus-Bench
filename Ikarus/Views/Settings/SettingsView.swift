@@ -1,254 +1,527 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @StateObject private var storageService = StorageService.shared
-    @StateObject private var costTracker = CostTrackerService.shared
-    @StateObject private var keychainService = KeychainService.shared
-    
-    @State private var openRouterKey = ""
-    @State private var tavilyKey = ""
-    @State private var githubKey = ""
-    @State private var elevenLabsKey = ""
-    @State private var geminiKey = ""
-    
+    @StateObject private var storage = StorageService.shared
+    @State private var showingModelSelector = false
+    @State private var modelSelectorTarget: ModelTarget = .chat
+    @State private var showingCustomInstructions = false
+    @State private var showingClearDataAlert = false
+
+    // API keys (in-memory only — KeyChain integration later)
+    @State private var openAIKey = ""
+    @State private var anthropicKey = ""
+    @State private var googleKey = ""
+    @State private var perplexityKey = ""
+
+    private let teal = Color(hex: "2A7A7F")
+    private let bg = Color(hex: "F9F9F9")
+    private let sheetBg = Color(hex: "F2F1EE")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted = Color(hex: "8E8E93")
+    private let textFaint = Color(hex: "BCBCBE")
+
+    enum ModelTarget { case chat, code, image, video }
+
+    var settings: AppSettings { storage.settings }
+
     var body: some View {
-        NavigationView {
-            List {
-                // API Keys Section
-                apiKeysSection
-                
-                // Model Settings
-                modelSettingsSection
-                
-                // Answer Preferences
-                answerPreferencesSection
-                
-                // Memory Settings
-                memorySettingsSection
-                
-                // Cost Tracking
-                costTrackingSection
-                
-                // App Settings
-                appSettingsSection
-                
-                // About
-                aboutSection
+        ZStack {
+            bg.ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    // Header
+                    headerSection
+
+                    // Sections
+                    settingsSection("Utseende") { appearanceSection }
+                    settingsSection("Modeller") { modelsSection }
+                    settingsSection("API-nycklar") { apiKeysSection }
+                    settingsSection("Personalisering") { personalizationSection }
+                    settingsSection("Svar") { answerSection }
+                    settingsSection("Integritet") { privacySection }
+                    settingsSection("Användning") { usageSection }
+                    settingsSection("Data") { dataSection }
+
+                    // Version
+                    Text("Ikarus 1.0  •  Byggd med ♥")
+                        .font(.system(size: 12))
+                        .foregroundColor(textFaint)
+                        .padding(.top, 24)
+                        .padding(.bottom, 40)
+                }
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Inställningar")
         }
-        .onAppear {
-            loadApiKeys()
+        .sheet(isPresented: $showingModelSelector) {
+            ModelSelectorSheet(target: modelSelectorTarget)
+        }
+        .sheet(isPresented: $showingCustomInstructions) {
+            CustomInstructionsSheet()
+        }
+        .alert("Rensa all data?", isPresented: $showingClearDataAlert) {
+            Button("Rensa", role: .destructive) { storage.clearAllData() }
+            Button("Avbryt", role: .cancel) {}
+        } message: {
+            Text("Alla trådar och inställningar återställs till standard.")
         }
     }
-    
-    // MARK: - API Keys Section
-    
+
+    // MARK: - Header
+
+    private var headerSection: some View {
+        HStack(spacing: 14) {
+            // Avatar / orb
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: "2A7A7F"), Color(hex: "1A5A5F")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 52, height: 52)
+                Text("ι")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundColor(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Ikarus")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(textPrimary)
+                Text(settings.profession.isEmpty ? "Anpassa din AI-assistent" : settings.profession)
+                    .font(.system(size: 13))
+                    .foregroundColor(textMuted)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+    }
+
+    // MARK: - Appearance
+
+    private var appearanceSection: some View {
+        VStack(spacing: 0) {
+            settingsRow(icon: "paintbrush", iconColor: Color(hex: "7A5AF8"), title: "Tema") {
+                ThemeToggle(theme: Binding(
+                    get: { settings.theme },
+                    set: { storage.updateTheme($0) }
+                ))
+                .frame(width: 200)
+            }
+        }
+    }
+
+    // MARK: - Models
+
+    private var modelsSection: some View {
+        VStack(spacing: 0) {
+            ModelRow(
+                title: "Chattmodell",
+                subtitle: "Konversationer",
+                currentModelName: modelName(settings.selectedModelId),
+                badge: modelBadge(settings.selectedModelId),
+                badgeColor: modelBadgeColor(settings.selectedModelId)
+            ) {
+                modelSelectorTarget = .chat
+                showingModelSelector = true
+            }
+            Divider().padding(.leading, 16)
+            ModelRow(
+                title: "Kodmodell",
+                subtitle: "Code-läge",
+                currentModelName: modelName(settings.codeModelId),
+                badge: modelBadge(settings.codeModelId),
+                badgeColor: modelBadgeColor(settings.codeModelId)
+            ) {
+                modelSelectorTarget = .code
+                showingModelSelector = true
+            }
+            Divider().padding(.leading, 16)
+            ModelRow(
+                title: "Bildmodell",
+                subtitle: "Bildgenerering",
+                currentModelName: modelName(settings.imageGenModelId),
+                badge: modelBadge(settings.imageGenModelId),
+                badgeColor: modelBadgeColor(settings.imageGenModelId)
+            ) {
+                modelSelectorTarget = .image
+                showingModelSelector = true
+            }
+            Divider().padding(.leading, 16)
+            ModelRow(
+                title: "Videomodell",
+                subtitle: "Videogenerering",
+                currentModelName: modelName(settings.videoGenModelId),
+                badge: modelBadge(settings.videoGenModelId),
+                badgeColor: modelBadgeColor(settings.videoGenModelId)
+            ) {
+                modelSelectorTarget = .video
+                showingModelSelector = true
+            }
+        }
+    }
+
+    // MARK: - API Keys
+
     private var apiKeysSection: some View {
-        Section("API-nycklar") {
-            secureField("OpenRouter API-nyckel", text: $openRouterKey) {
-                keychainService.set(openRouterKey, for: "IKARUS_OPENROUTER_KEY")
+        VStack(spacing: 0) {
+            APIKeyRow(provider: "OpenAI",      icon: "sparkles",      iconColor: Color(hex: "10A37F"), apiKey: $openAIKey)
+            Divider().padding(.leading, 62)
+            APIKeyRow(provider: "Anthropic",   icon: "a.circle",      iconColor: Color(hex: "CC785C"), apiKey: $anthropicKey)
+            Divider().padding(.leading, 62)
+            APIKeyRow(provider: "Google AI",   icon: "g.circle",      iconColor: Color(hex: "4285F4"), apiKey: $googleKey)
+            Divider().padding(.leading, 62)
+            APIKeyRow(provider: "Perplexity",  icon: "magnifyingglass.circle", iconColor: teal,        apiKey: $perplexityKey)
+        }
+    }
+
+    // MARK: - Personalization
+
+    private var personalizationSection: some View {
+        VStack(spacing: 0) {
+            settingsNavigationRow(
+                icon: "person.text.rectangle",
+                iconColor: Color(hex: "FF9F0A"),
+                title: "Anpassade instruktioner",
+                subtitle: settings.customInstructions.isEmpty ? "Inte inställt" : "Aktivt"
+            ) {
+                showingCustomInstructions = true
             }
-            
-            secureField("Tavily API-nyckel", text: $tavilyKey) {
-                keychainService.set(tavilyKey, for: "IKARUS_TAVILY_KEY")
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "clock.badge.checkmark", iconColor: Color(hex: "34C759"), title: "Minne") {
+                Toggle("", isOn: Binding(
+                    get: { settings.memoryEnabled },
+                    set: { storage.updateSetting(\.memoryEnabled, value: $0) }
+                ))
+                .labelsHidden()
+                .tint(teal)
             }
-            
-            secureField("GitHub Token", text: $githubKey) {
-                keychainService.set(githubKey, for: "IKARUS_GITHUB_TOKEN")
-            }
-            
-            secureField("ElevenLabs API-nyckel", text: $elevenLabsKey) {
-                keychainService.set(elevenLabsKey, for: "IKARUS_ELEVENLABS_KEY")
-            }
-            
-            secureField("Gemini API-nyckel", text: $geminiKey) {
-                keychainService.set(geminiKey, for: "IKARUS_GEMINI_KEY")
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "magnifyingglass", iconColor: teal, title: "Minnessökning") {
+                Toggle("", isOn: Binding(
+                    get: { settings.memorySearchEnabled },
+                    set: { storage.updateSetting(\.memorySearchEnabled, value: $0) }
+                ))
+                .labelsHidden()
+                .tint(teal)
             }
         }
     }
-    
-    private func secureField(_ title: String, text: Binding<String>, onSave: @escaping () -> Void) -> some View {
-        HStack {
+
+    // MARK: - Answer Style
+
+    private var answerSection: some View {
+        VStack(spacing: 0) {
+            settingsRow(icon: "text.alignleft", iconColor: Color(hex: "8E8E93"), title: "Svarsformat") {
+                Picker("", selection: Binding(
+                    get: { settings.answerFormat },
+                    set: { storage.updateSetting(\.answerFormat, value: $0) }
+                )) {
+                    Text("Kortfattat").tag(AppSettings.AnswerFormat.concise)
+                    Text("Detaljerat").tag(AppSettings.AnswerFormat.detailed)
+                    Text("Strukturerat").tag(AppSettings.AnswerFormat.structured)
+                }
+                .pickerStyle(.menu)
+                .tint(teal)
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "ruler", iconColor: Color(hex: "8E8E93"), title: "Svarsbutik") {
+                Picker("", selection: Binding(
+                    get: { settings.answerLength },
+                    set: { storage.updateSetting(\.answerLength, value: $0) }
+                )) {
+                    Text("Kort").tag(AppSettings.AnswerLength.short)
+                    Text("Medium").tag(AppSettings.AnswerLength.medium)
+                    Text("Långt").tag(AppSettings.AnswerLength.long)
+                }
+                .pickerStyle(.menu)
+                .tint(teal)
+            }
+        }
+    }
+
+    // MARK: - Privacy
+
+    private var privacySection: some View {
+        VStack(spacing: 0) {
+            settingsRow(icon: "theatermasks", iconColor: Color(hex: "5856D6"), title: "Inkognitoläge") {
+                Toggle("", isOn: Binding(
+                    get: { settings.incognitoMode },
+                    set: { storage.updateSetting(\.incognitoMode, value: $0) }
+                ))
+                .labelsHidden()
+                .tint(teal)
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "bell", iconColor: Color(hex: "FF9F0A"), title: "Notiser") {
+                Toggle("", isOn: Binding(
+                    get: { settings.pushNotifications },
+                    set: { storage.updateSetting(\.pushNotifications, value: $0) }
+                ))
+                .labelsHidden()
+                .tint(teal)
+            }
+        }
+    }
+
+    // MARK: - Usage
+
+    private var usageSection: some View {
+        VStack(spacing: 0) {
+            settingsRow(icon: "dollarsign.circle", iconColor: Color(hex: "34C759"), title: "Total kostnad") {
+                Text(String(format: "$%.4f", settings.totalCost))
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundColor(Color(hex: "8E8E93"))
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "calendar", iconColor: teal, title: "Denna månad") {
+                let monthKey = monthKey()
+                let cost = settings.monthlyCosts[monthKey] ?? 0.0
+                Text(String(format: "$%.4f", cost))
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundColor(Color(hex: "8E8E93"))
+            }
+        }
+    }
+
+    // MARK: - Data
+
+    private var dataSection: some View {
+        VStack(spacing: 0) {
+            Button(action: { showingClearDataAlert = true }) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(hex: "FF3B30").opacity(0.12))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "trash")
+                            .font(.system(size: 15))
+                            .foregroundColor(Color(hex: "FF3B30"))
+                    }
+                    Text("Rensa all data")
+                        .font(.system(size: 15))
+                        .foregroundColor(Color(hex: "FF3B30"))
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(textFaint)
+                .textCase(.uppercase)
+                .tracking(0.5)
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func settingsRow<Trailing: View>(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(iconColor.opacity(0.12))
+                    .frame(width: 34, height: 34)
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .foregroundColor(iconColor)
+            }
             Text(title)
                 .font(.system(size: 15))
-            
+                .foregroundColor(textPrimary)
             Spacer()
-            
-            SecureField("", text: text)
-                .multilineTextAlignment(.trailing)
-                .font(.system(size: 14))
-                .frame(width: 150)
-            
-            Button(action: onSave) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(Theme.success)
-            }
+            trailing()
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
     }
-    
-    // MARK: - Model Settings
-    
-    private var modelSettingsSection: some View {
-        Section("Modeller") {
-            modelPicker("Standardmodell", selectedModelId: $storageService.settings.selectedModelId)
-            modelPicker("Kodmodell", selectedModelId: $storageService.settings.codeModelId)
-        }
-    }
-    
-    private func modelPicker(_ title: String, selectedModelId: Binding<String>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Picker("", selection: selectedModelId) {
-                ForEach(AIModel.allModels) { model in
-                    Text(model.name).tag(model.id)
+
+    private func settingsNavigationRow(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        subtitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(iconColor.opacity(0.12))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: icon)
+                        .font(.system(size: 15))
+                        .foregroundColor(iconColor)
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15))
+                        .foregroundColor(textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(textFaint)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(textFaint)
             }
-            .pickerStyle(.menu)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func modelName(_ id: String) -> String {
+        AIModel.allModels.first { $0.id == id }?.name ?? id
+    }
+
+    private func modelBadge(_ id: String) -> String? {
+        guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return nil }
+        switch model.tier {
+        case .local: return "LOCAL"
+        case .pro: return "PRO"
+        case .max: return "MAX"
         }
     }
-    
-    // MARK: - Answer Preferences
-    
-    private var answerPreferencesSection: some View {
-        Section("Svar") {
-            Picker("Svarslängd", selection: $storageService.settings.answerLength) {
-                Text("Kort").tag(AppSettings.AnswerLength.short)
-                Text("Medium").tag(AppSettings.AnswerLength.medium)
-                Text("Lång").tag(AppSettings.AnswerLength.long)
-            }
-            
-            Picker("Svarsformat", selection: $storageService.settings.answerFormat) {
-                Text("Koncis").tag(AppSettings.AnswerFormat.concise)
-                Text("Detaljerad").tag(AppSettings.AnswerFormat.detailed)
-                Text("Strukturerad").tag(AppSettings.AnswerFormat.structured)
-            }
-            
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Anpassade instruktioner")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.secondary)
-                
-                TextEditor(text: $storageService.settings.customInstructions)
-                    .frame(minHeight: 80)
-                    .font(.system(size: 14))
-                    .padding(8)
-                    .background(Color(.systemGray6))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .padding(.vertical, 4)
+
+    private func modelBadgeColor(_ id: String) -> Color {
+        guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return teal }
+        switch model.tier {
+        case .local: return teal
+        case .pro: return Color(hex: "7A5AF8")
+        case .max: return Color(hex: "FF9F0A")
         }
     }
-    
-    // MARK: - Memory Settings
-    
-    private var memorySettingsSection: some View {
-        Section("Minne") {
-            Toggle("Aktivera minne", isOn: $storageService.settings.memoryEnabled)
-            Toggle("Minnessökning", isOn: $storageService.settings.memorySearchEnabled)
-        }
+
+    private func monthKey() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM"
+        return f.string(from: Date())
     }
-    
-    // MARK: - Cost Tracking
-    
-    private var costTrackingSection: some View {
-        Section("Kostnadsspårning") {
-            HStack {
-                Text("Total kostnad")
-                Spacer()
-                Text("$\(String(format: "%.4f", costTracker.totalCost))")
-                    .foregroundColor(Theme.primary)
-                    .fontWeight(.semibold)
-            }
-            
-            HStack {
-                Text("Dagens kostnad")
-                Spacer()
-                Text("$\(String(format: "%.4f", todayCost))")
-            }
-            
-            HStack {
-                Text("Denna månad")
-                Spacer()
-                Text("$\(String(format: "%.4f", thisMonthCost))")
-            }
-            
-            Button(action: {
-                costTracker.resetCosts()
-            }) {
+}
+
+// MARK: - Custom Instructions Sheet
+
+struct CustomInstructionsSheet: View {
+    @Environment(\.dismiss) var dismiss
+    @StateObject private var storage = StorageService.shared
+    @State private var draft = ""
+    @State private var profession = ""
+    @FocusState private var instructionsFocused: Bool
+
+    private let teal = Color(hex: "2A7A7F")
+    private let sheetBg = Color(hex: "F2F1EE")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted = Color(hex: "8E8E93")
+    private let textFaint = Color(hex: "BCBCBE")
+
+    var body: some View {
+        ZStack {
+            sheetBg.ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 0) {
+                // Handle
                 HStack {
                     Spacer()
-                    Text("Återställ kostnader")
-                        .foregroundColor(Theme.error)
+                    Capsule()
+                        .fill(Color(hex: "D1D1D6"))
+                        .frame(width: 36, height: 4)
                     Spacer()
                 }
-            }
-        }
-    }
-    
-    private var todayCost: Double {
-        let today = formatDate(Date(), format: "yyyy-MM-dd")
-        return costTracker.dailyCosts[today] ?? 0
-    }
-    
-    private var thisMonthCost: Double {
-        let month = formatDate(Date(), format: "yyyy-MM")
-        return costTracker.monthlyCosts[month] ?? 0
-    }
-    
-    private func formatDate(_ date: Date, format: String) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = format
-        formatter.locale = Locale(identifier: "sv_SE")
-        return formatter.string(from: date)
-    }
-    
-    // MARK: - App Settings
-    
-    private var appSettingsSection: some View {
-        Section("App") {
-            Picker("Tema", selection: $storageService.settings.theme) {
-                Text("System").tag(AppSettings.AppTheme.system)
-                Text("Ljust").tag(AppSettings.AppTheme.light)
-                Text("Mörkt").tag(AppSettings.AppTheme.dark)
-            }
-            
-            Toggle("Inkognitoläge", isOn: $storageService.settings.incognitoMode)
-            Toggle("Push-notiser", isOn: $storageService.settings.pushNotifications)
-        }
-    }
-    
-    // MARK: - About
-    
-    private var aboutSection: some View {
-        Section("Om") {
-            HStack {
-                Text("Version")
+                .padding(.top, 10)
+                .padding(.bottom, 18)
+
+                HStack {
+                    Text("Anpassade instruktioner")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Spacer()
+                    Button("Spara") {
+                        storage.updateCustomInstructions(draft, profession: profession)
+                        dismiss()
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(teal)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Yrke / roll")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(textFaint)
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+                        .padding(.horizontal, 20)
+
+                    TextField("T.ex. iOS-utvecklare, designer...", text: $profession)
+                        .font(.system(size: 15))
+                        .foregroundColor(textPrimary)
+                        .padding(14)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 16)
+                }
+                .padding(.bottom, 16)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Instruktioner")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(textFaint)
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+                        .padding(.horizontal, 20)
+
+                    TextEditor(text: $draft)
+                        .font(.system(size: 15))
+                        .foregroundColor(textPrimary)
+                        .frame(height: 200)
+                        .padding(10)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .focused($instructionsFocused)
+
+                    Text("Beskriv hur Ikarus ska svara, vilken ton, vilket språk, eller vad du alltid vill att den ska veta om dig.")
+                        .font(.system(size: 12))
+                        .foregroundColor(textFaint)
+                        .padding(.horizontal, 20)
+                }
+
                 Spacer()
-                Text("1.0.0")
-                    .foregroundColor(.secondary)
-            }
-            
-            HStack {
-                Text("Byggd med")
-                Spacer()
-                Text("SwiftUI + OpenRouter")
-                    .foregroundColor(.secondary)
             }
         }
-    }
-    
-    // MARK: - Load API Keys
-    
-    private func loadApiKeys() {
-        openRouterKey = keychainService.get("IKARUS_OPENROUTER_KEY") ?? ""
-        tavilyKey = keychainService.get("IKARUS_TAVILY_KEY") ?? ""
-        githubKey = keychainService.get("IKARUS_GITHUB_TOKEN") ?? ""
-        elevenLabsKey = keychainService.get("IKARUS_ELEVENLABS_KEY") ?? ""
-        geminiKey = keychainService.get("IKARUS_GEMINI_KEY") ?? ""
+        .onAppear {
+            draft = storage.settings.customInstructions
+            profession = storage.settings.profession
+        }
     }
 }
 
