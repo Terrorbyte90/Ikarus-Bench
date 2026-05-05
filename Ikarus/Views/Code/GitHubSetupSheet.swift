@@ -1,0 +1,264 @@
+import SwiftUI
+
+// MARK: - GitHubSetupSheet
+/// Sheet för att ansluta GitHub-repo till Ikarus Code.
+/// Visar anslutna repos + lät användaren lägga till nytt repo via URL eller sök.
+struct GitHubSetupSheet: View {
+    @Environment(\.dismiss) var dismiss
+    @StateObject private var storage = StorageService.shared
+
+    @State private var repoQuery: String = ""
+    @State private var isSearching: Bool = false
+    @State private var searchResults: [GitHubRepo] = []
+    @State private var connectedRepos: [GitHubRepo] = []
+    @State private var selectedRepo: GitHubRepo? = nil
+    @State private var errorMessage: String? = nil
+    @State private var showConnectedAlert = false
+
+    private let teal        = Color(hex: "2A7A7F")
+    private let sheetBg     = Color(hex: "F2F1EE")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted   = Color(hex: "8E8E93")
+    private let textFaint   = Color(hex: "BCBCBE")
+
+    var body: some View {
+        ZStack {
+            sheetBg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Handle + Header
+                handle
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Titel
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 20, weight: .medium))
+                                    .foregroundColor(teal)
+                                Text("Ikarus Code")
+                                    .font(.system(size: 22, weight: .bold))
+                                    .foregroundColor(textPrimary)
+                            }
+                            Text("Anslut ett GitHub-repo för att börja.")
+                                .font(.system(size: 14))
+                                .foregroundColor(textMuted)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
+
+                        // Sökfält
+                        searchField
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+
+                        // Felmeddelande
+                        if let error = errorMessage {
+                            Text(error)
+                                .font(.system(size: 13))
+                                .foregroundColor(Color(hex: "FF3B30"))
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 8)
+                        }
+
+                        // Sökresultat
+                        if !searchResults.isEmpty {
+                            sectionHeader("Sökresultat")
+                            repoList(searchResults, connected: false)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 16)
+                        }
+
+                        // Anslutna repos
+                        if !connectedRepos.isEmpty {
+                            sectionHeader("Anslutna repos")
+                            repoList(connectedRepos, connected: true)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 16)
+                        }
+
+                        // Empty state
+                        if connectedRepos.isEmpty && searchResults.isEmpty && !isSearching {
+                            emptyState
+                        }
+                    }
+                    .padding(.bottom, 40)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.hidden)
+    }
+
+    // MARK: - Handle
+    private var handle: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(Color(hex: "D1D1D6"))
+                    .frame(width: 36, height: 4)
+                Spacer()
+            }
+            .padding(.top, 10)
+            .padding(.bottom, 16)
+
+            HStack {
+                Spacer()
+                Button("Stäng") { dismiss() }
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(textMuted)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 14)
+        }
+    }
+
+    // MARK: - Search Field
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isSearching ? "hourglass" : "magnifyingglass")
+                .font(.system(size: 15))
+                .foregroundColor(isSearching ? teal : textFaint)
+
+            TextField("Sök repo (t.ex. username/repo)", text: $repoQuery)
+                .font(.system(size: 15))
+                .foregroundColor(textPrimary)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit { performSearch() }
+
+            if !repoQuery.isEmpty {
+                Button { repoQuery = ""; searchResults = [] } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(textFaint)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: - Repo List
+    private func repoList(_ repos: [GitHubRepo], connected: Bool) -> some View {
+        VStack(spacing: 0) {
+            ForEach(repos) { repo in
+                repoRow(repo, connected: connected)
+                if repo.id != repos.last?.id {
+                    Divider().padding(.leading, 54)
+                }
+            }
+        }
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func repoRow(_ repo: GitHubRepo, connected: Bool) -> some View {
+        HStack(spacing: 12) {
+            // GitHub-ikon
+            ZStack {
+                Circle()
+                    .fill(Color(hex: "1A1A1A").opacity(0.07))
+                    .frame(width: 38, height: 38)
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 14))
+                    .foregroundColor(textPrimary)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(repo.fullName)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(textPrimary)
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.branch")
+                        .font(.system(size: 10))
+                    Text(repo.selectedBranch ?? repo.defaultBranch)
+                        .font(.system(size: 12))
+                }
+                .foregroundColor(textFaint)
+            }
+
+            Spacer()
+
+            if connected {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(teal)
+                    .font(.system(size: 18))
+            } else {
+                Button("Anslut") {
+                    connectRepo(repo)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(teal)
+                .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - Empty State
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 44))
+                .foregroundColor(textFaint)
+            Text("Sök efter ditt repo")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(textPrimary)
+            Text("Skriv \"username/repo\" eller bara repots namn\nför att hitta och ansluta.")
+                .font(.system(size: 14))
+                .foregroundColor(textMuted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 40)
+        .padding(.horizontal, 40)
+    }
+
+    // MARK: - Helpers
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(textFaint)
+            .textCase(.uppercase)
+            .tracking(0.5)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func performSearch() {
+        guard !repoQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        isSearching = true
+        errorMessage = nil
+        // Simulerar sökresultat — kopplas till GitHubService i produktion
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            isSearching = false
+            searchResults = [
+                GitHubRepo(id: 1, name: repoQuery, fullName: "demo/\(repoQuery)",
+                           htmlUrl: "https://github.com/demo/\(repoQuery)",
+                           defaultBranch: "main", isPrivate: false)
+            ]
+        }
+    }
+
+    private func connectRepo(_ repo: GitHubRepo) {
+        var updated = repo
+        updated.selectedBranch = repo.defaultBranch
+        connectedRepos.append(updated)
+        searchResults.removeAll { $0.id == repo.id }
+    }
+}
+
+#Preview {
+    GitHubSetupSheet()
+}

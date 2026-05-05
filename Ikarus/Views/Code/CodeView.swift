@@ -1,396 +1,333 @@
 import SwiftUI
 
+// MARK: - CodeView
+/// Ikarus Code — AI-assisterad kodutveckling med agent-routing och GitHub-integration.
 struct CodeView: View {
-    @StateObject private var githubService = GitHubService.shared
-    @StateObject private var openRouterService = OpenRouterService.shared
-    @StateObject private var storageService = StorageService.shared
-    @StateObject private var agentRouter = AgentRouter.shared
-    
-    @State private var selectedRepo: GitHubRepo?
-    @State private var selectedBranch: String = ""
-    @State private var branches: [String] = []
-    @State private var showRepoSetup = false
-    @State private var messages: [Message] = []
-    @State private var inputText = ""
-    @State private var isGenerating = false
+    @StateObject private var storage   = StorageService.shared
+    @StateObject private var router    = AgentRouter()
+
     @State private var selectedAgent: AgentMode = .auto
+    @State private var inputText: String = ""
+    @State private var messages: [Message] = []
+    @State private var isStreaming: Bool = false
+    @State private var showGitHubSetup: Bool = false
+    @State private var activeRepo: GitHubRepo? = nil
     @State private var buildStatus: CodeThread.BuildStatus = .idle
-    @State private var isPushed = false
-    @State private var showPushDialog = false
-    @State private var commitMessage = ""
-    
+    @State private var showBuildStatus: Bool = false
+    @FocusState private var inputFocused: Bool
+
+    private let teal        = Color(hex: "2A7A7F")
+    private let bg          = Color(hex: "F9F9F9")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted   = Color(hex: "8E8E93")
+    private let textFaint   = Color(hex: "BCBCBE")
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Repo/branch selector
-            repoHeader
-            
-            // Agent selector
-            agentSelector
-            
-            // Messages list
-            if messages.isEmpty {
-                emptyState
-            } else {
-                messagesList
+        ZStack {
+            bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Navigation bar
+                navBar
+
+                // Build status (kollapsar om inaktiv)
+                if showBuildStatus {
+                    BuildStatusView(buildStatus: buildStatus, expanded: true)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                // Meddelandeflöde
+                if messages.isEmpty {
+                    emptyCodeState
+                } else {
+                    messageList
+                }
+
+                // Agent chips + input
+                VStack(spacing: 0) {
+                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                        // Auto-routing feedback
+                    }
+                    inputBar
+                }
+                .background(bg)
             }
-            
-            // Input bar
-            codeInputBar
         }
-        .background(Theme.background)
-        .sheet(isPresented: $showRepoSetup) {
-            repoSetupSheet
+        .sheet(isPresented: $showGitHubSetup) {
+            GitHubSetupSheet()
         }
-        .alert("Push to GitHub", isPresented: $showPushDialog) {
-            TextField("Commit message", text: $commitMessage)
-            Button("Avbryt", role: .cancel) {}
-            Button("Push") {
-                pushToGitHub()
-            }
-        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
     }
-    
-    // MARK: - Repo Header
-    
-    private var repoHeader: some View {
-        HStack {
-            if let repo = selectedRepo {
-                Button(action: { showRepoSetup = true }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "server.rack")
-                            .foregroundColor(Theme.primary)
-                        
-                        Text(repo.fullName)
-                            .font(.system(size: 14, weight: .medium))
-                        
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10))
-                            .foregroundColor(Theme.textMuted)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Theme.chipBackground)
-                    .clipShape(Capsule())
-                }
-                
-                if !selectedBranch.isEmpty {
-                    Text(selectedBranch)
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.textMuted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Theme.chipBackground)
-                        .clipShape(Capsule())
-                }
-            } else {
-                Button(action: { showRepoSetup = true }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus.circle.fill")
-                        Text("Välj repository")
-                    }
-                    .font(.system(size: 14))
-                    .foregroundColor(Theme.primary)
-                }
+
+    // MARK: - Nav Bar
+    private var navBar: some View {
+        HStack(spacing: 12) {
+            // Ikarus Code logga
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(teal)
+                Text("Ikarus Code")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(textPrimary)
             }
-            
+
             Spacer()
-            
-            // Build status
-            buildStatusBadge
-            
-            // Push button
-            if isPushed {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundColor(Theme.success)
-            } else if selectedRepo != nil {
-                Button(action: { showPushDialog = true }) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .foregroundColor(Theme.primary)
+
+            // Repo-pill
+            Button {
+                showGitHubSetup = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: activeRepo == nil ? "plus.circle" : "arrow.branch")
+                        .font(.system(size: 12))
+                    Text(activeRepo?.name ?? "Anslut repo")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
                 }
+                .foregroundColor(activeRepo == nil ? textMuted : teal)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(activeRepo == nil ? Color(hex: "E8E7E3") : teal.opacity(0.10))
+                )
+            }
+            .buttonStyle(.plain)
+
+            // Byggestatus-toggle
+            Button {
+                withAnimation { showBuildStatus.toggle() }
+            } label: {
+                Image(systemName: buildStatusIcon)
+                    .font(.system(size: 17))
+                    .foregroundColor(buildStatusColor)
             }
         }
-        .padding(.horizontal, Theme.sideMargin)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
     }
-    
-    private var buildStatusBadge: some View {
-        Group {
-            switch buildStatus {
-            case .idle:
-                EmptyView()
-            case .building(let startTime):
-                HStack(spacing: 4) {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                    Text("Bygger...")
-                        .font(.system(size: 12))
-                }
-                .foregroundColor(Theme.primary)
-            case .success(let lastBuild):
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                    Text("Byggd")
-                        .font(.system(size: 12))
-                }
-                .foregroundColor(Theme.success)
-            case .failure(let errorCount, _):
-                HStack(spacing: 4) {
-                    Image(systemName: "xmark.circle.fill")
-                    Text("Fel: \(errorCount)")
-                        .font(.system(size: 12))
-                }
-                .foregroundColor(Theme.error)
-            }
-        }
-    }
-    
-    // MARK: - Agent Selector
-    
-    private var agentSelector: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(AgentMode.allCases, id: \.self) { agent in
-                    Button(action: { selectedAgent = agent }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: agent.icon)
-                                .font(.system(size: 14))
-                            
-                            Text(agent.rawValue)
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(selectedAgent == agent ? Theme.primary : Theme.chipBackground)
-                        )
-                        .foregroundColor(selectedAgent == agent ? .white : Theme.textSecondary)
-                    }
-                }
-            }
-            .padding(.horizontal, Theme.sideMargin)
-            .padding(.bottom, 8)
-        }
-    }
-    
+
     // MARK: - Empty State
-    
-    private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: 48))
-                .foregroundColor(Theme.primary)
-            
-            Text("Ikarus Code")
-                .font(.title2)
-                .fontWeight(.semibold)
-            
-            Text("Välj en repository och börja koda med AI")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    
-    // MARK: - Messages List
-    
-    private var messagesList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 16) {
-                    ForEach(messages) { message in
-                        MessageBubble(message: message)
-                            .padding(.horizontal, Theme.sideMargin)
-                            .id(message.id)
-                    }
+    private var emptyCodeState: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Spacer().frame(height: 20)
+
+                // Orb
+                ZStack {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [teal.opacity(0.25), teal.opacity(0.05), Color.clear],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: 55
+                            )
+                        )
+                        .frame(width: 110, height: 110)
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 32, weight: .medium))
+                        .foregroundColor(teal)
                 }
-                .padding(.vertical)
+
+                VStack(spacing: 8) {
+                    Text("Ikarus Code")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(textPrimary)
+                    Text("AI-assisterad kodutveckling med\nautomatisk agent-routing.")
+                        .font(.system(size: 14))
+                        .foregroundColor(textMuted)
+                        .multilineTextAlignment(.center)
+                }
+
+                // Snabbstartkort
+                VStack(spacing: 10) {
+                    quickStartCard(icon: "sparkles",          title: "AUTO",      subtitle: "Låt Ikarus välja agent",       color: teal)
+                    quickStartCard(icon: "building.columns",  title: "ARCHITECT", subtitle: "Systemdesign & arkitektur",  color: Color(hex: "7A5AF8"))
+                    quickStartCard(icon: "chevron.left.forwardslash.chevron.right", title: "CODER", subtitle: "Skriv och refaktorera kod", color: Color(hex: "34C759"))
+                    quickStartCard(icon: "ant",                title: "DEBUG",     subtitle: "Hitta och fixa buggar",      color: Color(hex: "FF3B30"))
+                    quickStartCard(icon: "list.bullet.clipboard", title: "PLAN",   subtitle: "Planera och strukturera",   color: Color(hex: "FF9F0A"))
+                }
+                .padding(.horizontal, 16)
+
+                Spacer().frame(height: 20)
+            }
+        }
+    }
+
+    private func quickStartCard(icon: String, title: String, subtitle: String, color: Color) -> some View {
+        Button {
+            if let mode = AgentMode(rawValue: title) {
+                selectedAgent = mode
+            }
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(color.opacity(0.12))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: icon)
+                        .font(.system(size: 16))
+                        .foregroundColor(color)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(textMuted)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12))
+                    .foregroundColor(textFaint)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Message List
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    ForEach(messages) { msg in
+                        MessageBubble(message: msg)
+                            .id(msg.id)
+                    }
+                    if isStreaming {
+                        streamingIndicator
+                    }
+                    Color.clear.frame(height: 12).id("bottom")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             }
             .onChange(of: messages.count) { _ in
-                if let lastId = messages.last?.id {
-                    withAnimation {
-                        proxy.scrollTo(lastId, anchor: .bottom)
-                    }
-                }
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
     }
-    
-    // MARK: - Code Input Bar
-    
-    private var codeInputBar: some View {
-        VStack(spacing: 0) {
-            Divider()
-            
-            HStack(spacing: 12) {
-                Button(action: {}) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundColor(Theme.textMuted)
-                }
-                
-                TextField("Beskriv vad du vill bygga...", text: $inputText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(Theme.bodyFont(size: 16))
-                    .lineLimit(1...6)
-                
-                Button(action: sendCodeMessage) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 28))
-                        .foregroundColor(inputText.isEmpty ? Theme.textMuted : Theme.primary)
-                }
-                .disabled(inputText.isEmpty || isGenerating)
+
+    private var streamingIndicator: some View {
+        HStack(spacing: 6) {
+            // ✦ Ikarus badge
+            HStack(spacing: 4) {
+                Text("✦")
+                    .font(.system(size: 10))
+                Text(selectedAgent.rawValue)
+                    .font(.system(size: 11, weight: .semibold))
             }
-            .padding(.horizontal, Theme.sideMargin)
+            .foregroundColor(teal)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(teal.opacity(0.10))
+            .clipShape(Capsule())
+
+            // Pulsande dots
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .fill(textFaint)
+                        .frame(width: 5, height: 5)
+                        .opacity(0.4)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Input Bar
+    private var inputBar: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            // Textfält
+            ZStack(alignment: .leading) {
+                if inputText.isEmpty {
+                    Text("Fråga \(selectedAgent.rawValue)...")
+                        .font(.system(size: 15))
+                        .foregroundColor(textFaint)
+                        .padding(.leading, 4)
+                }
+                TextEditor(text: $inputText)
+                    .font(.system(size: 15))
+                    .foregroundColor(textPrimary)
+                    .frame(minHeight: 36, maxHeight: 120)
+                    .scrollContentBackground(.hidden)
+                    .focused($inputFocused)
+            }
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Theme.cardBackground)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
+
+            // Send-knapp
+            Button { sendMessage() } label: {
+                Image(systemName: isStreaming ? "stop.circle.fill" : "arrow.up.circle.fill")
+                    .font(.system(size: 32))
+                    .foregroundColor(inputText.isEmpty && !isStreaming ? textFaint : teal)
+            }
+            .disabled(inputText.isEmpty && !isStreaming)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .padding(.bottom, 4)
     }
-    
-    // MARK: - Repo Setup Sheet
-    
-    private var repoSetupSheet: some View {
-        NavigationView {
-            List {
-                Section("Välj repository") {
-                    ForEach(githubService.repos) { repo in
-                        Button(action: {
-                            selectedRepo = repo
-                            loadBranches(for: repo)
-                        }) {
-                            HStack {
-                                Image(systemName: selectedRepo?.id == repo.id ? "checkmark.circle.fill" : "server.rack")
-                                    .foregroundColor(selectedRepo?.id == repo.id ? Theme.primary : Theme.textMuted)
-                                
-                                VStack(alignment: .leading) {
-                                    Text(repo.name)
-                                        .font(.system(size: 15, weight: .medium))
-                                    Text(repo.isPrivate ? "Privat" : "Publik")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(Theme.textMuted)
-                                }
-                            }
-                        }
-                    }
-                }
-                
-                if !branches.isEmpty {
-                    Section("Välj branch") {
-                        ForEach(branches, id: \.self) { branch in
-                            Button(action: {
-                                selectedBranch = branch
-                                showRepoSetup = false
-                            }) {
-                                HStack {
-                                    Image(systemName: selectedBranch == branch ? "checkmark.circle.fill" : "git.branch")
-                                        .foregroundColor(selectedBranch == branch ? Theme.primary : Theme.textMuted)
-                                    
-                                    Text(branch)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Välj repository")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Stäng") {
-                        showRepoSetup = false
-                    }
-                }
-            }
-            .onAppear {
-                Task {
-                    try? await githubService.fetchRepos()
-                }
-            }
-        }
-    }
-    
+
     // MARK: - Actions
-    
-    private func loadBranches(for repo: GitHubRepo) {
-        Task {
-            branches = (try? await githubService.fetchBranches(for: repo)) ?? []
-        }
-    }
-    
-    private func sendCodeMessage() {
+    private func sendMessage() {
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        
-        let userMessage = Message(role: .user, content: inputText)
-        messages.append(userMessage)
-        
-        let userInput = inputText
+        let userMsg = Message(
+            id: UUID().uuidString,
+            role: .user,
+            content: inputText,
+            timestamp: Date()
+        )
+        withAnimation { messages.append(userMsg) }
         inputText = ""
-        isGenerating = true
-        
-        Task {
-            do {
-                let systemPrompt = agentRouter.getSystemPrompt(
-                    for: selectedAgent,
-                    repoName: selectedRepo?.fullName ?? "",
-                    branch: selectedBranch
-                )
-                
-                let assistantMessage = Message(role: .assistant, content: "")
-                messages.append(assistantMessage)
-                
-                guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessage.id }) else {
-                    isGenerating = false
-                    return
-                }
-                
-                var orMessages: [OpenRouterMessage] = []
-                if !systemPrompt.isEmpty {
-                    orMessages.append(OpenRouterMessage(role: "system", content: systemPrompt))
-                }
-                for msg in messages.prefix(messages.count - 1) {
-                    orMessages.append(OpenRouterMessage(role: msg.role.rawValue, content: msg.content))
-                }
-                
-                let modelId = agentRouter.getModelForMode(selectedAgent)
-                let model = AIModel.allModels.first { $0.id == modelId } ?? AIModel.defaultModel
-                
-                try await openRouterService.streamChatCompletion(
-                    messages: orMessages,
-                    model: model.openRouterSlug,
-                    thinking: model.supportsThinking,
-                    onChunk: { chunk in
-                        messages[messageIndex].content += chunk
-                        messages[messageIndex].isStreaming = true
-                    },
-                    onComplete: { _ in }
-                )
-                
-                messages[messageIndex].isStreaming = false
-                messages[messageIndex].timestamp = Date()
-                
-            } catch {
-                let errorMessage = Message(role: .assistant, content: "Fel: \(error.localizedDescription)")
-                messages.append(errorMessage)
-            }
-            
-            isGenerating = false
+        inputFocused = false
+        isStreaming = true
+
+        // Simulerar AI-svar — kopplas till OpenRouterService i produktion
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            let agentSlug = AgentType(rawValue: selectedAgent.rawValue.uppercased())?.defaultModelSlug ?? "qwen/qwen3.6-plus"
+            let aiMsg = Message(
+                id: UUID().uuidString,
+                role: .assistant,
+                content: "[\(selectedAgent.rawValue)] Svar kommer här via OpenRouter (\(agentSlug)).",
+                timestamp: Date()
+            )
+            withAnimation { messages.append(aiMsg) }
+            isStreaming = false
         }
     }
-    
-    private func pushToGitHub() {
-        guard !commitMessage.isEmpty else { return }
-        
-        Task {
-            do {
-                try await githubService.commitAndPush(
-                    message: commitMessage,
-                    files: []
-                )
-                isPushed = true
-            } catch {
-                print("Push failed: \(error)")
-            }
+
+    // MARK: - Computed helpers
+    private var buildStatusIcon: String {
+        switch buildStatus {
+        case .idle:     return "hammer"
+        case .building: return "hammer.fill"
+        case .success:  return "checkmark.circle.fill"
+        case .failure:  return "xmark.circle.fill"
+        }
+    }
+
+    private var buildStatusColor: Color {
+        switch buildStatus {
+        case .idle:     return textFaint
+        case .building: return teal
+        case .success:  return Color(hex: "34C759")
+        case .failure:  return Color(hex: "FF3B30")
         }
     }
 }
