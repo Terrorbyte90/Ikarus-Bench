@@ -7,68 +7,94 @@ struct ChatInputBar: View {
     @Binding var showModelSelector: Bool
     @Binding var showVoiceMode: Bool
     let onSend: () -> Void
-    
+
+    @State private var showAttachments = false
+
+    private let teal = Color(hex: "2A7A7F")
+    private let inputBg = Color.white
+    private let textMuted = Color(hex: "8E8E93")
+
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
-            
-            HStack(spacing: 12) {
-                // Attachments button
-                Button(action: {}) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundColor(Theme.textMuted)
-                }
-                
-                // Model selector button
-                Button(action: { showModelSelector = true }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: selectedModel.iconName)
-                            .font(.system(size: 16))
-                            .foregroundColor(Theme.primary)
-                        
-                        Text(selectedModel.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(Theme.textSecondary)
-                        
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 10))
-                            .foregroundColor(Theme.textMuted)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Theme.chipBackground)
-                    .clipShape(Capsule())
-                }
-                
-                // Text field
-                TextField("Fråga vad som helst...", text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(Theme.bodyFont(size: 16))
-                    .lineLimit(1...6)
-                
-                // Voice button
-                Button(action: { showVoiceMode = true }) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(Theme.voiceButton)
+            // Text field row
+            TextField("Fråga vad som helst...", text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 16))
+                .foregroundColor(Color(hex: "1A1A1A"))
+                .lineLimit(1...6)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, text.isEmpty ? 0 : 6)
+
+            // Bottom toolbar
+            HStack(spacing: 4) {
+                // Plus — attachments
+                Button(action: { showAttachments = true }) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(textMuted)
                         .frame(width: 36, height: 36)
-                        .background(Theme.voiceButton.opacity(0.15))
-                        .clipShape(Circle())
                 }
-                
-                // Send button
+
+                // Model circle button
+                Button(action: { showModelSelector = true }) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(hex: "F2F1EE"))
+                            .frame(width: 28, height: 28)
+                        Image(systemName: selectedModel.iconName)
+                            .font(.system(size: 13))
+                            .foregroundColor(teal)
+                    }
+                }
+
+                Spacer()
+
+                // Filters
+                Button(action: {}) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16))
+                        .foregroundColor(textMuted)
+                        .frame(width: 36, height: 36)
+                }
+
+                // Mic
+                Button(action: { showVoiceMode = true }) {
+                    Image(systemName: "mic")
+                        .font(.system(size: 16))
+                        .foregroundColor(textMuted)
+                        .frame(width: 36, height: 36)
+                }
+
+                // Send / Waveform
                 Button(action: onSend) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 28))
-                        .foregroundColor(text.isEmpty ? Theme.textMuted : Theme.primary)
+                    if isGenerating {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(teal)
+                            .frame(width: 36, height: 36)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(text.isEmpty ? textMuted : .white)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle()
+                                    .fill(text.isEmpty ? Color(hex: "E8E7E3") : teal)
+                            )
+                    }
                 }
-                .disabled(text.isEmpty || isGenerating)
+                .disabled(text.isEmpty && !isGenerating)
+                .padding(.trailing, 4)
             }
-            .padding(.horizontal, Theme.sideMargin)
-            .padding(.vertical, 10)
-            .background(Theme.cardBackground)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 10)
         }
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(inputBg)
+                .shadow(color: Color.black.opacity(0.08), radius: 20, x: 0, y: 4)
+        )
     }
 }
 
@@ -81,4 +107,6 @@ struct ChatInputBar: View {
         showVoiceMode: .constant(false),
         onSend: {}
     )
+    .padding()
+    .background(Color(hex: "F9F9F9"))
 }
