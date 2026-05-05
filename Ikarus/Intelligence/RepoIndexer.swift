@@ -1,105 +1,198 @@
 import Foundation
 
+// MARK: - RepoFile
+/// Representerar en indexerad fil från ett GitHub-repo.
+struct RepoFile: Identifiable, Codable {
+    let id: String          // path
+    let path: String
+    let name: String
+    let purpose: String     // 1-menings beskrivning
+    let symbols: [String]   // Publika klasser/structs/funktioner
+    let dependencies: [String]
+    let language: String
+    let sizeBytes: Int
+    let lastModified: Date?
+
+    var isSwift:      Bool { language == "Swift" }
+    var isDirectory:  Bool { false }
+}
+
+// MARK: - RepoIndex
+/// Samlad index för ett helt repo.
+struct RepoIndex: Codable {
+    let repoOwner: String
+    let repoName: String
+    let indexedAt: Date
+    let files: [RepoFile]
+    let totalFiles: Int
+    let languages: [String: Int]  // Språk → antal filer
+
+    var summary: String {
+        "\(repoOwner)/\(repoName) — \(totalFiles) filer, indexerat \(indexedAt.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    /// Söker i index efter relevanta filer baserat på query.
+    func search(_ query: String) -> [RepoFile] {
+        let lower = query.lowercased()
+        return files.filter {
+            $0.path.lowercased().contains(lower) ||
+            $0.purpose.lowercased().contains(lower) ||
+            $0.symbols.contains(where: { $0.lowercased().contains(lower) })
+        }
+    }
+
+    /// Returnerar de mest relevanta filerna som kontext-sträng för AI.
+    func contextString(for query: String, maxFiles: Int = 5) -> String {
+        let relevant = search(query).prefix(maxFiles)
+        guard !relevant.isEmpty else {
+            return "Ingen relevant kontext hittades i repo-indexet."
+        }
+        return relevant.map { file in
+            """
+            📄 \(file.path)
+            Syfte: \(file.purpose)
+            Symboler: \(file.symbols.joined(separator: ", "))
+            """
+        }.joined(separator: "\n\n")
+    }
+}
+
+// MARK: - RepoIndexer
+/// Indexerar ett GitHub-repo via GitHubService och skapar en sökbar RepoIndex.
 @MainActor
-class RepoIndexer: ObservableObject {
-    static let shared = RepoIndexer()
+final class RepoIndexer: ObservableObject {
 
+    @Published var currentIndex: RepoIndex? = nil
     @Published var isIndexing: Bool = false
-    @Published var lastSnapshot: RepoSnapshot?
-    @Published var indexingProgress: Double = 0.0
+    @Published var progress: Double = 0.0  // 0.0 – 1.0
+    @Published var errorMessage: String? = nil
 
-    private init() {}
+    private let githubService: GitHubService
+    private let openRouterService: OpenRouterService
 
-    // MARK: - Public API
+    init(githubService: GitHubService, openRouterService: OpenRouterService) {
+        self.githubService = githubService
+        self.openRouterService = openRouterService
+    }
 
-    func indexRepo(owner: String, repo: String, branch: String) async throws -> RepoSnapshot {
+    // MARK: - Indexera repo
+    func indexRepo(owner: String, repo: String) async {
         isIndexing = true
-        indexingProgress = 0.0
+        progress = 0.0
+        errorMessage = nil
         defer { isIndexing = false }
 
-        let files = try await GitHubService.shared.listAllFiles(owner: owner, repo: repo, branch: branch)
-        indexingProgress = 0.4
+        do {
+            // 1. Hämta fillistan
+            let paths = try await githubService.listFiles(owner: owner, repo: repo)
+            let swiftPaths = paths.filter { $0.hasSuffix(".swift") }
+            let total = Double(swiftPaths.count)
+            guard total > 0 else {
+                errorMessage = "Inga Swift-filer hittades i \(owner)/\(repo)"
+                return
+            }
 
-        let commits = try await GitHubService.shared.recentCommits(owner: owner, repo: repo, branch: branch, count: 5)
-        indexingProgress = 0.6
+            // 2. Analysera varje fil
+            var indexedFiles: [RepoFile] = []
+            for (i, path) in swiftPaths.enumerated() {
+                if let file = await analyzeFile(path: path, owner: owner, repo: repo) {
+                    indexedFiles.append(file)
+                }
+                progress = Double(i + 1) / total
+            }
 
-        let branches = try await GitHubService.shared.listBranches(owner: owner, repo: repo)
-        indexingProgress = 0.8
+            // 3. Bygg index
+            let langCounts = Dictionary(grouping: indexedFiles, by: { $0.language })
+                .mapValues { $0.count }
 
-        let fileMetas = files.map { path in
-            RepoSnapshot.RepoFileMeta(
-                path: path,
-                size: 0,
-                language: Self.inferLanguage(from: path)
+            currentIndex = RepoIndex(
+                repoOwner: owner,
+                repoName: repo,
+                indexedAt: Date(),
+                files: indexedFiles,
+                totalFiles: indexedFiles.count,
+                languages: langCounts
             )
+        } catch {
+            errorMessage = "Indexering misslyckades: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Analysera enskild fil
+    private func analyzeFile(path: String, owner: String, repo: String) async -> RepoFile? {
+        guard let content = try? await githubService.getFileContent(owner: owner, repo: repo, path: path) else {
+            return nil
         }
 
-        let stackSummary = Self.inferStack(from: files)
+        // Extrahera symboler lokalt (snabbare än AI för enkel parsing)
+        let symbols = extractSymbols(from: content)
 
-        let snapshot = RepoSnapshot(
-            root: "\(owner)/\(repo)",
-            branches: branches.map { RepoSnapshot.BranchInfo(name: $0, head: "") },
-            files: fileMetas,
-            stackSummary: stackSummary,
-            lastCommits: commits,
-            dirty: false
+        // AI-analys för syfte och beroenden (använder lokal modell)
+        let aiAnalysis = await analyzeWithAI(content: content, path: path)
+
+        return RepoFile(
+            id: path,
+            path: path,
+            name: URL(string: path)?.lastPathComponent ?? path,
+            purpose: aiAnalysis?.purpose ?? "Okänt syfte",
+            symbols: symbols,
+            dependencies: aiAnalysis?.dependencies ?? [],
+            language: "Swift",
+            sizeBytes: content.utf8.count,
+            lastModified: nil
         )
-
-        indexingProgress = 1.0
-        lastSnapshot = snapshot
-        return snapshot
     }
 
-    // MARK: - Local helpers
-
-    private static func inferLanguage(from path: String) -> String? {
-        let ext = (path as NSString).pathExtension.lowercased()
-        switch ext {
-        case "swift": return "Swift"
-        case "py": return "Python"
-        case "js", "jsx": return "JavaScript"
-        case "ts", "tsx": return "TypeScript"
-        case "kt": return "Kotlin"
-        case "java": return "Java"
-        case "rs": return "Rust"
-        case "go": return "Go"
-        case "rb": return "Ruby"
-        case "md": return "Markdown"
-        case "json": return "JSON"
-        case "yaml", "yml": return "YAML"
-        default: return nil
-        }
-    }
-
-    private static func inferStack(from paths: [String]) -> String {
-        var langs: [String: Int] = [:]
-        for path in paths {
-            if let lang = inferLanguage(from: path) {
-                langs[lang, default: 0] += 1
+    // MARK: - Lokal symbolextrahering (regex-fri, pattern-baserad)
+    private func extractSymbols(from content: String) -> [String] {
+        var symbols: [String] = []
+        let keywords = ["class ", "struct ", "enum ", "func ", "protocol ", "extension ", "actor "]
+        let lines = content.components(separatedBy: "\n")
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            for keyword in keywords {
+                if trimmed.hasPrefix(keyword) {
+                    let rest = trimmed.dropFirst(keyword.count)
+                    let name = rest.components(separatedBy: [" ", "(", ":", "<", "{"])
+                        .first ?? ""
+                    if !name.isEmpty { symbols.append(String(name)) }
+                    break
+                }
             }
         }
-        let sorted = langs.sorted { $0.value > $1.value }.prefix(3).map { $0.key }
-        let hasXcode = paths.contains { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }
-        var parts = sorted
-        if hasXcode { parts.insert("Xcode", at: 0) }
-        return parts.joined(separator: ", ")
+        return symbols
     }
 
-    // MARK: - Summarise for prompts
+    // MARK: - AI-analys
+    private func analyzeWithAI(content: String, path: String) async -> (purpose: String, dependencies: [String])? {
+        // Trunkera stora filer
+        let truncated = String(content.prefix(2000))
+        let messages: [[String: String]] = [
+            ["role": "system", "content": SystemPrompts.repoIndex],
+            ["role": "user",   "content": "Fil: \(path)\n\n\(truncated)"]
+        ]
 
-    func summaryForPrompt(_ snapshot: RepoSnapshot) -> String {
-        let topFiles = snapshot.files.prefix(20).map(\.path).joined(separator: "\n")
-        let commits = snapshot.lastCommits.map { "• \($0.message) (\($0.date))" }.joined(separator: "\n")
-        return """
-        Repo: \(snapshot.root)
-        Stack: \(snapshot.stackSummary)
-        Branches: \(snapshot.branches.map(\.name).joined(separator: ", "))
+        guard let response = try? await openRouterService.sendMessage(
+            messages: messages,
+            modelSlug: "local/qwen1.7b",
+            stream: false
+        ) else { return nil }
 
-        Recent files (top 20):
-        \(topFiles)
+        // Enkel JSON-parsing
+        guard
+            let data = response.data(using: .utf8),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let purpose = json["purpose"] as? String
+        else { return nil }
 
-        Recent commits:
-        \(commits)
-        """
+        let deps = json["dependencies"] as? [String] ?? []
+        return (purpose: purpose, dependencies: deps)
+    }
+
+    // MARK: - Rensa index
+    func clearIndex() {
+        currentIndex = nil
+        progress = 0.0
+        errorMessage = nil
     }
 }

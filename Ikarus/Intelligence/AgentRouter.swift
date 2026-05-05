@@ -1,79 +1,94 @@
 import Foundation
 
+// MARK: - AgentType
+/// Alla tillgängliga Ikarus Code-agenter.
+enum AgentType: String, CaseIterable, Codable, Identifiable {
+    case auto      = "AUTO"
+    case architect = "ARCHITECT"
+    case coder     = "CODER"
+    case debug     = "DEBUG"
+    case plan      = "PLAN"
+    case chat      = "CHAT"
+
+    var id: String { rawValue }
+
+    var displayName: String { rawValue }
+
+    var sfSymbol: String {
+        switch self {
+        case .auto:      return "sparkles"
+        case .architect: return "building.columns"
+        case .coder:     return "chevron.left.forwardslash.chevron.right"
+        case .debug:     return "ant"
+        case .plan:      return "list.bullet.clipboard"
+        case .chat:      return "bubble.left"
+        }
+    }
+
+    var defaultModelSlug: String {
+        switch self {
+        case .auto:      return "qwen/qwen3.6-plus"
+        case .architect: return "qwen/qwen3.6-plus"
+        case .coder:     return "deepseek/deepseek-v4-flash"
+        case .debug:     return "deepseek/deepseek-v4-pro"
+        case .plan:      return "qwen/qwen3.6-plus"
+        case .chat:      return "openai/gpt-oss-120b"
+        }
+    }
+
+    var systemPrompt: String {
+        SystemPrompts.forAgent(self)
+    }
+}
+
+// MARK: - RouteDecision
+struct RouteDecision {
+    let targetAgent: AgentType
+    let motivation: String
+}
+
+// MARK: - AgentRouter
+/// Analyserar användarens input och väljer rätt agent.
 @MainActor
-class AgentRouter: ObservableObject {
-    static let shared = AgentRouter()
-    
-    @Published var currentMode: AgentMode = .auto
-    @Published var lastDetectedMode: AgentMode = .auto
-    
-    private init() {}
-    
-    func routeMessage(_ text: String) -> AgentMode {
-        if currentMode != .auto {
-            return currentMode
-        }
-        
-        let lower = text.lowercased()
-        
-        // Architecture keywords
-        let archWords = ["arkitektur", "design", "strukturera", "struktur", "hur ska jag", "bäst praxis", "best practice", "system", "pattern", "mönster"]
-        if archWords.contains(where: { lower.contains($0) }) {
-            return .architect
-        }
-        
-        // Debug keywords
-        let debugWords = ["fel", "bugg", "krasch", "crash", "fungerar inte", "not working", "error", "exception", "debug", "fixa fel"]
-        if debugWords.contains(where: { lower.contains($0) }) {
-            return .debug
-        }
-        
-        // Plan keywords
-        let planWords = ["planera", "plan", "lista", "steg", "vad behövs", "hur börjar jag", "roadmap", "implementation plan"]
-        if planWords.contains(where: { lower.contains($0) }) {
-            return .plan
-        }
-        
-        // Code keywords
-        let codeWords = ["skriv kod", "implementera", "skapa", "build", "code", "funktion", "function", "class", "struct", "kod"]
-        if codeWords.contains(where: { lower.contains($0) }) {
-            return .coder
-        }
-        
-        // Default to chat for questions
-        let questionWords = ["vad är", "hur fungerar", "förklara", "explain", "what is", "how does"]
-        if questionWords.contains(where: { lower.hasPrefix($0) }) {
-            return .chat
-        }
-        
-        return .coder
+final class AgentRouter: ObservableObject {
+
+    @Published var activeAgent: AgentType = .auto
+    @Published var lastRouteDecision: RouteDecision? = nil
+
+    // MARK: - Keyword-baserad snabbrouting (offline, utan API-anrop)
+    func quickRoute(for input: String) -> AgentType {
+        let lower = input.lowercased()
+
+        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "exception", "nil", "stack trace", "segfault"]
+        let codeKeywords    = ["skriv", "implementera", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor"]
+        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram"]
+        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter"]
+
+        if debugKeywords.contains(where: { lower.contains($0) })   { return .debug }
+        if archKeywords.contains(where: { lower.contains($0) })    { return .architect }
+        if planKeywords.contains(where: { lower.contains($0) })    { return .plan }
+        if codeKeywords.contains(where: { lower.contains($0) })    { return .coder }
+        return .chat
     }
-    
-    func getModelForMode(_ mode: AgentMode) -> String {
-        switch mode {
-        case .auto: return "qwen3.6-plus"
-        case .architect: return "qwen3.6-plus"
-        case .coder: return "deepseek-v4-flash"
-        case .debug: return "deepseek-v4-pro"
-        case .plan: return "qwen3.6-plus"
-        case .chat: return "gpt-oss-120b"
-        }
+
+    // MARK: - Parse AI route response
+    /// Parsar AUTO-agentens svar: "ROUTE: CODER\nMOTIVERING: ..."
+    func parseRouteResponse(_ response: String) -> RouteDecision? {
+        let lines = response.components(separatedBy: "\n")
+        guard
+            let routeLine = lines.first(where: { $0.hasPrefix("ROUTE:") }),
+            let motivLine = lines.first(where: { $0.hasPrefix: "MOTIVERING:" })
+        else { return nil }
+
+        let agentRaw  = routeLine.replacingOccurrences(of: "ROUTE:", with: "").trimmingCharacters(in: .whitespaces)
+        let motiv     = motivLine.replacingOccurrences(of: "MOTIVERING:", with: "").trimmingCharacters(in: .whitespaces)
+
+        guard let agent = AgentType(rawValue: agentRaw.uppercased()) else { return nil }
+        return RouteDecision(targetAgent: agent, motivation: motiv)
     }
-    
-    func getSystemPrompt(for mode: AgentMode, repoName: String, branch: String) -> String {
-        switch mode {
-        case .auto:
-            return SystemPrompts.coderPrompt(repoName: repoName, branch: branch, openFiles: "", lastCommits: "")
-        case .architect:
-            return SystemPrompts.architectPrompt(repoName: repoName, branch: branch, stack: "Auto-detected", repoSummary: "")
-        case .coder:
-            return SystemPrompts.coderPrompt(repoName: repoName, branch: branch, openFiles: "", lastCommits: "")
-        case .debug:
-            return SystemPrompts.debugPrompt(repoName: repoName, branch: branch, errorLog: "")
-        case .plan:
-            return SystemPrompts.planPrompt(repoName: repoName, branch: branch, repoSummary: "")
-        case .chat:
-            return SystemPrompts.chatPrompt(repoName: repoName, branch: branch)
-        }
+
+    // MARK: - Set active agent
+    func setAgent(_ agent: AgentType) {
+        activeAgent = agent
     }
 }

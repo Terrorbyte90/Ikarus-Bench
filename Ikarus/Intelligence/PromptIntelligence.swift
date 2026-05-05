@@ -1,81 +1,104 @@
 import Foundation
 
+// MARK: - PromptIntelligence
+/// Förbättrar och analyserar prompts innan de skickas till AI-modeller.
 @MainActor
-class PromptIntelligence: ObservableObject {
-    static let shared = PromptIntelligence()
-    
-    private init() {}
-    
-    enum RequestType {
-        case status
-        case conversation
-        case direct
+final class PromptIntelligence: ObservableObject {
+
+    @Published var isEnhancing: Bool = false
+    @Published var lastEnhancedPrompt: String? = nil
+
+    // MARK: - Prompt Enhancement
+    /// Returnerar en förbättrad version av input-prompten via OpenRouter.
+    func enhance(
+        _ rawPrompt: String,
+        using openRouterService: OpenRouterService
+    ) async -> String {
+        guard rawPrompt.count > 10 else { return rawPrompt }  // Korta prompts förbättras inte
+
+        isEnhancing = true
+        defer { isEnhancing = false }
+
+        let systemPrompt = SystemPrompts.promptEnhancer
+        let messages: [[String: String]] = [
+            ["role": "system", "content": systemPrompt],
+            ["role": "user",   "content": rawPrompt]
+        ]
+
+        do {
+            let enhanced = try await openRouterService.sendMessage(
+                messages: messages,
+                modelSlug: "openai/gpt-oss-120b",  // Snabb modell för enhancement
+                stream: false
+            )
+            lastEnhancedPrompt = enhanced
+            return enhanced
+        } catch {
+            return rawPrompt  // Fallback: returnera original
+        }
     }
-    
-    func classifyRequest(_ text: String) -> RequestType {
-        let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        if lower.hasPrefix("status") || lower.hasPrefix("vad gör du") || lower.hasPrefix("what are you doing") {
-            return .status
+
+    // MARK: - Prompt Classification
+    /// Klassificerar vad användaren försöker göra — för kontextuell routing.
+    func classify(_ input: String) -> PromptCategory {
+        let lower = input.lowercased()
+
+        if lower.contains("kod") || lower.contains("swift") || lower.contains("funktion") {
+            return .code
+        } else if lower.contains("nyheter") || lower.contains("artikel") || lower.contains("senaste") {
+            return .news
+        } else if lower.contains("minns") || lower.contains("spara") || lower.contains("kom ihåg") {
+            return .memory
+        } else if lower.count < 30 {
+            return .conversational
+        } else {
+            return .analytical
         }
-        
-        let conversationPatterns = ["tack", "ok", "okej", "bra", "super", "hej då", "bye", "thanks", "hej", "hallå"]
-        if conversationPatterns.contains(where: { lower.hasPrefix($0) }) {
-            return .conversation
-        }
-        
-        return .direct
     }
-    
-    func estimateComplexity(_ text: String) -> String {
-        let lower = text.lowercased()
-        let multiStep = lower.contains("och sen") || lower.contains("därefter") || lower.contains("first") || lower.contains("then")
-        let codeWords = ["code", "bug", "crash", "repo", "branch", "pull request", "commit", "kod", "bugg", "krasch"]
-        let hasCodeWords = codeWords.contains { lower.contains($0) }
-        let researchWords = ["research", "analysera", "compare", "jämför"]
-        let hasResearchWords = researchWords.contains { lower.contains($0) }
-        
-        return (multiStep || hasCodeWords || hasResearchWords) ? "complex" : "simple"
+
+    // MARK: - Memory Extraction
+    /// Extraherar minnesvärdiga fakta från en konversation.
+    func extractMemories(
+        from messages: [String],
+        using openRouterService: OpenRouterService
+    ) async -> [MemoryCandidate] {
+        let conversation = messages.joined(separator: "\n")
+        let systemPrompt = SystemPrompts.memoryExtractor
+
+        let payload: [[String: String]] = [
+            ["role": "system", "content": systemPrompt],
+            ["role": "user",   "content": conversation]
+        ]
+
+        do {
+            let jsonString = try await openRouterService.sendMessage(
+                messages: payload,
+                modelSlug: "local/qwen1.7b",
+                stream: false
+            )
+            return parseMemoryCandidates(from: jsonString)
+        } catch {
+            return []
+        }
     }
-    
-    func scoreIntentConfidence(_ text: String) -> (type: String, confidence: String) {
-        let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let actionVerbs = ["starta", "kör", "skapa", "fixa", "implementera", "build", "run", "create", "fix"]
-        let questionWords = ["vad", "hur", "när", "varför", "vem", "what", "how", "when", "why", "who"]
-        
-        if actionVerbs.contains(where: { lower.hasPrefix($0) }) {
-            return ("action", "high")
-        }
-        if questionWords.contains(where: { lower.hasPrefix($0) }) {
-            return ("question", "high")
-        }
-        if text.count < 10 {
-            return ("unclear", "low")
-        }
-        return ("complex", "medium")
+
+    // MARK: - Private helpers
+    private func parseMemoryCandidates(from json: String) -> [MemoryCandidate] {
+        guard
+            let data = json.data(using: .utf8),
+            let array = try? JSONDecoder().decode([MemoryCandidate].self, from: data)
+        else { return [] }
+        return array.filter { $0.confidence >= 0.6 }
     }
-    
-    func findRecentAnswer(in history: [Message], message: String) -> String? {
-        let words = Set(message.lowercased().components(separatedBy: .whitespaces))
-        
-        for i in stride(from: history.count - 1, through: max(0, history.count - 12), by: -1) {
-            let msg = history[i]
-            if msg.role == .user {
-                let prevWords = Set(msg.content.lowercased().components(separatedBy: .whitespaces))
-                let intersection = words.intersection(prevWords)
-                let union = words.union(prevWords)
-                
-                if union.isEmpty { continue }
-                let similarity = Double(intersection.count) / Double(union.count)
-                
-                if similarity >= 0.6 && msg.content.count > 20 {
-                    // Find the assistant's response to this message
-                    if i + 1 < history.count && history[i + 1].role == .assistant {
-                        return "Svarade precis på det här: " + history[i + 1].content.prefix(200)
-                    }
-                }
-            }
-        }
-        return nil
-    }
+}
+
+// MARK: - Supporting types
+enum PromptCategory {
+    case code, news, memory, conversational, analytical
+}
+
+struct MemoryCandidate: Codable {
+    let memory: String
+    let category: String
+    let confidence: Double
 }
