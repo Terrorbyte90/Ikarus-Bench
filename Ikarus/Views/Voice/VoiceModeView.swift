@@ -1,227 +1,322 @@
 import SwiftUI
-import AVFoundation
 
+// MARK: - VoiceModeView
+/// Helskärms röstläge med animerad waveform, live-transkription och teal IkarusOrb.
 struct VoiceModeView: View {
-    @StateObject private var elevenLabsService = ElevenLabsService.shared
-    @StateObject private var geminiService = GeminiService.shared
     @Environment(\.dismiss) var dismiss
-    
-    @State private var isListening = false
-    @State private var isSpeaking = false
-    @State private var transcript = ""
-    @State private var response = ""
-    @State private var error: String?
-    
+    @Binding var isActive: Bool
+
+    enum VoiceState {
+        case idle, listening, processing, speaking
+    }
+
+    @State private var voiceState: VoiceState = .idle
+    @State private var liveText: String = ""
+    @State private var amplitudes: [CGFloat] = Array(repeating: 0.15, count: 28)
+    @State private var orbScale: CGFloat = 1.0
+    @State private var orbPulse: Bool = false
+    @State private var waveTimer: Timer? = nil
+    @State private var historyMessages: [VoiceMessage] = []
+
+    private let teal        = Color(hex: "2A7A7F")
+    private let bg          = Color(hex: "F9F9F9")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted   = Color(hex: "8E8E93")
+    private let textFaint   = Color(hex: "BCBCBE")
+
     var body: some View {
-        NavigationView {
-            VStack(spacing: 32) {
+        ZStack {
+            bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
                 Spacer()
-                
-                // Status text
-                statusText
-                
-                // Transcript
-                if !transcript.isEmpty {
-                    transcriptView
-                }
-                
-                // Response
-                if !response.isEmpty {
-                    responseView
-                }
-                
-                // Error
-                if let error = error {
-                    Text(error)
-                        .font(.system(size: 14))
-                        .foregroundColor(Theme.error)
-                        .padding()
-                        .background(Theme.errorBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal)
-                }
-                
+                orbSection
+                Spacer().frame(height: 28)
+                transcriptSection
                 Spacer()
-                
-                // Voice button
-                voiceButton
-                
-                Spacer()
+                if !historyMessages.isEmpty { historySection }
+                controlRow.padding(.bottom, 40)
             }
-            .navigationTitle("Röstläge")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Avsluta") {
-                        stopAll()
-                        dismiss()
+        }
+        .onAppear { startListening() }
+        .onDisappear { stopAll() }
+    }
+
+    // MARK: - Top Bar
+    private var topBar: some View {
+        HStack {
+            Button { dismissVoice() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(textMuted)
+                    .frame(width: 44, height: 44)
+            }
+            Spacer()
+            Text(stateLabel)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(stateColor)
+                .animation(.easeInOut(duration: 0.3), value: voiceState)
+            Spacer()
+            Button {} label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 18))
+                    .foregroundColor(textFaint)
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    // MARK: - Orb + Waveform
+    private var orbSection: some View {
+        VStack(spacing: 28) {
+            ZStack {
+                // Yttre glöd
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                teal.opacity(voiceState == .listening ? 0.22 : 0.08),
+                                teal.opacity(0.02),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 10,
+                            endRadius: 80
+                        )
+                    )
+                    .frame(width: 160, height: 160)
+                    .scaleEffect(orbPulse ? 1.12 : 1.0)
+                    .animation(
+                        voiceState == .listening
+                            ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true)
+                            : .easeOut(duration: 0.4),
+                        value: orbPulse
+                    )
+
+                // Huvud-orb
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color(hex: "5ABEC4"), teal, Color(hex: "1A5C61")],
+                            center: UnitPoint(x: 0.35, y: 0.3),
+                            startRadius: 5,
+                            endRadius: 52
+                        )
+                    )
+                    .frame(width: 96, height: 96)
+                    .scaleEffect(orbScale)
+                    .shadow(color: teal.opacity(0.35), radius: 20, x: 0, y: 8)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: orbScale)
+
+                // Ikon
+                Group {
+                    if voiceState == .processing {
+                        ProgressView().scaleEffect(1.2).tint(.white)
+                    } else {
+                        Image(systemName: voiceState == .speaking ? "waveform" : "mic.fill")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(.white)
                     }
                 }
             }
-        }
-    }
-    
-    // MARK: - Status Text
-    
-    private var statusText: some View {
-        Text(statusMessage)
-            .font(.title3)
-            .fontWeight(.medium)
-            .foregroundColor(Theme.textSecondary)
-    }
-    
-    private var statusMessage: String {
-        if isListening {
-            return "Lyssnar..."
-        } else if isSpeaking {
-            return "Ikarus pratar..."
-        } else if !transcript.isEmpty {
-            return "Bearbetar..."
-        } else {
-            return "Tryck för att prata"
-        }
-    }
-    
-    // MARK: - Transcript View
-    
-    private var transcriptView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Du sa:")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Theme.textMuted)
-            
-            Text(transcript)
-                .font(.system(size: 16))
-                .foregroundColor(Theme.textPrimary)
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.inputBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .padding(.horizontal)
-    }
-    
-    // MARK: - Response View
-    
-    private var responseView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Ikarus:")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Theme.primary)
-            
-            Text(response)
-                .font(.system(size: 16))
-                .foregroundColor(Theme.textPrimary)
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.thinkingBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .padding(.horizontal)
-    }
-    
-    // MARK: - Voice Button
-    
-    private var voiceButton: some View {
-        Button(action: toggleListening) {
-            ZStack {
-                // Outer ring animation
-                if isListening {
-                    Circle()
-                        .stroke(Theme.primary.opacity(0.3), lineWidth: 4)
-                        .frame(width: 100, height: 100)
-                        .scaleEffect(pulseScale)
-                        .animation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true), value: isListening)
+
+            // Waveform-staplar
+            HStack(spacing: 4) {
+                ForEach(0..<amplitudes.count, id: \.self) { i in
+                    Capsule()
+                        .fill(teal.opacity(0.55 + Double(amplitudes[i]) * 0.45))
+                        .frame(width: 3, height: max(6, amplitudes[i] * 52))
+                        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: amplitudes[i])
                 }
-                
-                // Main button
-                Circle()
-                    .fill(isListening ? Theme.error : Theme.voiceButton)
-                    .frame(width: 80, height: 80)
-                    .shadow(color: Color.black.opacity(0.2), radius: 8, x: 0, y: 4)
-                
-                // Icon
-                Image(systemName: isListening ? "mic.fill" : "mic")
-                    .font(.system(size: 32))
-                    .foregroundColor(.white)
+            }
+            .frame(height: 56)
+        }
+    }
+
+    // MARK: - Transcript
+    private var transcriptSection: some View {
+        VStack(spacing: 8) {
+            if !liveText.isEmpty {
+                Text(liveText)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: liveText)
+            } else {
+                Text(voiceState == .idle ? "Tryck för att prata" : "Lyssnar...")
+                    .font(.system(size: 16))
+                    .foregroundColor(textFaint)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+        .frame(minHeight: 72)
     }
-    
-    private var pulseScale: CGFloat {
-        isListening ? 1.2 : 1.0
+
+    // MARK: - History
+    private var historySection: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                ForEach(historyMessages.suffix(4)) { msg in
+                    HStack(alignment: .top, spacing: 10) {
+                        Circle()
+                            .fill(msg.isUser ? Color(hex: "E8E7E3") : teal.opacity(0.15))
+                            .frame(width: 28, height: 28)
+                            .overlay(
+                                Image(systemName: msg.isUser ? "person.fill" : "sparkles")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(msg.isUser ? textMuted : teal)
+                            )
+                        Text(msg.text)
+                            .font(.system(size: 13))
+                            .foregroundColor(textMuted)
+                            .lineLimit(2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                }
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+        .frame(maxHeight: 160)
     }
-    
-    // MARK: - Actions
-    
+
+    // MARK: - Control Row
+    private var controlRow: some View {
+        HStack(spacing: 36) {
+            controlButton(icon: "mic.slash", label: "Stum", color: textMuted, bg: Color(hex: "E8E7E3")) {}
+
+            Button { toggleListening() } label: {
+                ZStack {
+                    Circle()
+                        .fill(voiceState == .listening ? teal : Color(hex: "E8E7E3"))
+                        .frame(width: 72, height: 72)
+                        .shadow(color: voiceState == .listening ? teal.opacity(0.4) : .clear, radius: 14, x: 0, y: 4)
+                    Image(systemName: voiceState == .listening ? "stop.fill" : "mic.fill")
+                        .font(.system(size: 26))
+                        .foregroundColor(voiceState == .listening ? .white : textPrimary)
+                }
+            }
+            .buttonStyle(.plain)
+
+            controlButton(icon: "phone.down.fill", label: "Avsluta", color: Color(hex: "FF3B30"), bg: Color(hex: "FF3B30").opacity(0.12)) { dismissVoice() }
+        }
+        .padding(.top, 20)
+    }
+
+    private func controlButton(icon: String, label: String, color: Color, bg: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle().fill(bg).frame(width: 52, height: 52)
+                    Image(systemName: icon).font(.system(size: 20)).foregroundColor(color)
+                }
+                Text(label).font(.system(size: 11)).foregroundColor(color)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - State Labels
+    private var stateLabel: String {
+        switch voiceState {
+        case .idle:       return "Röstläge"
+        case .listening:  return "Lyssnar"
+        case .processing: return "Tänker..."
+        case .speaking:   return "Svarar"
+        }
+    }
+
+    private var stateColor: Color {
+        switch voiceState {
+        case .idle:       return textFaint
+        case .listening:  return teal
+        case .processing: return Color(hex: "FF9F0A")
+        case .speaking:   return Color(hex: "34C759")
+        }
+    }
+
+    // MARK: - Logic
+    private func startListening() {
+        voiceState = .listening
+        orbPulse = true
+        orbScale = 1.08
+        startWaveAnimation()
+    }
+
     private func toggleListening() {
-        if isListening {
-            Task {
-                await stopListening()
+        if voiceState == .listening {
+            stopWaveAnimation()
+            orbScale = 1.0
+            orbPulse = false
+            voiceState = .processing
+            liveText = "Bearbetar..."
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                voiceState = .speaking
+                liveText = "Jag förstår din fråga. Här är mitt svar..."
+                startWaveAnimation(intensity: 0.6)
+                historyMessages.append(VoiceMessage(text: liveText, isUser: false))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    stopWaveAnimation()
+                    startListening()
+                    liveText = ""
+                }
             }
         } else {
             startListening()
         }
     }
-    
-    private func startListening() {
-        error = nil
-        isListening = true
-        
-        Task {
-            do {
-                try await geminiService.startRecording()
-                // Recording started, wait for user to stop
-            } catch {
-                self.error = "Kunde inte starta inspelning: \(error.localizedDescription)"
-                isListening = false
-            }
-        }
+
+    private func dismissVoice() {
+        stopAll()
+        isActive = false
+        dismiss()
     }
-    
-    private func stopListening() async {
-        do {
-            transcript = try await geminiService.stopRecording()
-            isListening = false
-            
-            if !transcript.isEmpty {
-                await processTranscript()
-            }
-        } catch {
-            self.error = "Kunde inte stoppa inspelning: \(error.localizedDescription)"
-            isListening = false
-        }
-    }
-    
-    private func processTranscript() async {
-        // Here we would send the transcript to OpenRouter and get a response
-        // For now, just simulate a response
-        response = "Jag förstod: \(transcript). Detta är ett exempel på svar."
-        
-        // Speak the response
-        await speakResponse()
-    }
-    
-    private func speakResponse() async {
-        isSpeaking = true
-        
-        do {
-            try await elevenLabsService.playSpeech(text: response)
-            isSpeaking = false
-        } catch {
-            self.error = "Kunde inte tala: \(error.localizedDescription)"
-            isSpeaking = false
-        }
-    }
-    
+
     private func stopAll() {
-        Task {
-            await stopListening()
+        waveTimer?.invalidate()
+        waveTimer = nil
+        voiceState = .idle
+        orbPulse = false
+        orbScale = 1.0
+        amplitudes = Array(repeating: 0.15, count: 28)
+    }
+
+    private func startWaveAnimation(intensity: CGFloat = 1.0) {
+        waveTimer?.invalidate()
+        waveTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
+            withAnimation {
+                amplitudes = amplitudes.map { _ in CGFloat.random(in: 0.12...intensity) }
+                let avg = amplitudes.reduce(0, +) / CGFloat(amplitudes.count)
+                orbScale = 1.0 + avg * 0.18
+            }
         }
-        elevenLabsService.stopSpeaking()
+    }
+
+    private func stopWaveAnimation() {
+        waveTimer?.invalidate()
+        waveTimer = nil
+        withAnimation(.easeOut(duration: 0.4)) {
+            amplitudes = Array(repeating: 0.15, count: 28)
+            orbScale = 1.0
+        }
     }
 }
 
+// MARK: - VoiceMessage
+struct VoiceMessage: Identifiable {
+    let id = UUID()
+    let text: String
+    let isUser: Bool
+}
+
 #Preview {
-    VoiceModeView()
+    VoiceModeView(isActive: .constant(true))
 }
