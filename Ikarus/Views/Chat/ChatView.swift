@@ -53,7 +53,7 @@ struct ChatView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showVoiceMode) {
-            VoiceModeView()
+            VoiceModeView(isActive: $showVoiceMode)
         }
         .onAppear {
             withAnimation(.easeOut(duration: 0.6)) {

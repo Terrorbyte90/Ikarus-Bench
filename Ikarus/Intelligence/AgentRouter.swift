@@ -51,6 +51,7 @@ struct RouteDecision {
 /// Analyserar användarens input och väljer rätt agent.
 @MainActor
 final class AgentRouter: ObservableObject {
+    static let shared = AgentRouter()
 
     @Published var activeAgent: AgentType = .auto
     @Published var lastRouteDecision: RouteDecision? = nil
@@ -77,7 +78,7 @@ final class AgentRouter: ObservableObject {
         let lines = response.components(separatedBy: "\n")
         guard
             let routeLine = lines.first(where: { $0.hasPrefix("ROUTE:") }),
-            let motivLine = lines.first(where: { $0.hasPrefix: "MOTIVERING:" })
+            let motivLine = lines.first(where: { $0.hasPrefix("MOTIVERING:") })
         else { return nil }
 
         let agentRaw  = routeLine.replacingOccurrences(of: "ROUTE:", with: "").trimmingCharacters(in: .whitespaces)
