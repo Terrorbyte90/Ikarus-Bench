@@ -153,7 +153,7 @@ final class KnowledgeLoader: ObservableObject {
     }
 
     // MARK: - Token-estimat (4 tecken ≈ 1 token)
-    static func estimateTokens(_ text: String) -> Int {
+    nonisolated static func estimateTokens(_ text: String) -> Int {
         max(1, text.count / 4)
     }
 

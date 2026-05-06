@@ -202,7 +202,7 @@ struct DiscoverView: View {
 
     private func loadArticles() async {
         isLoading = true
-        await newsService.generateNews(for: selectedCategory.name)
+        await newsService.generateNews(category: selectedCategory.name)
         isLoading = false
     }
 }
