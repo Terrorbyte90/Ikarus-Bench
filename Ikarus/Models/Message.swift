@@ -4,7 +4,7 @@ struct Message: Identifiable, Codable, Equatable {
     let id: String
     let role: Role
     var content: String
-    let timestamp: Date
+    var timestamp: Date
     var thinkingSteps: [ThinkingStep]?
     var attachments: [Attachment]?
     var sources: [Source]?
