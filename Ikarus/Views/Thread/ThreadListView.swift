@@ -48,7 +48,7 @@ struct ThreadListView: View {
                 ChatView(existingThread: thread)
             }
         }
-        .alert("Ta bort tr\u{00e5}d?", isPresented: $showingDeleteAlert) {
+        .alert("Ta bort tråd?", isPresented: $showingDeleteAlert) {
             Button("Ta bort", role: .destructive) {
                 if let t = threadToDelete {
                     storage.deleteThread(t)
@@ -56,7 +56,7 @@ struct ThreadListView: View {
             }
             Button("Avbryt", role: .cancel) {}
         } message: {
-            Text("Den h\u{00e4}r tr\u{00e5}den raderas permanent.")
+            Text("Den här tråden raderas permanent.")
         }
     }
 
@@ -64,7 +64,7 @@ struct ThreadListView: View {
 
     private var header: some View {
         HStack {
-            Text("Tr\u{00e5}dar")
+            Text("Trådar")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(textPrimary)
 
@@ -91,7 +91,7 @@ struct ThreadListView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
-            TextField("S\u00f6k tr\u00e5dar...", text: $searchText)
+            TextField("Sök trådar...", text: $searchText)
                 .font(.system(size: 15))
                 .foregroundColor(textPrimary)
         }
@@ -163,10 +163,10 @@ struct ThreadListView: View {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.system(size: 44))
                 .foregroundColor(Color(hex: "D1D1D6"))
-            Text(searchText.isEmpty ? "Inga tr\u00e5dar \u00e4n" : "Inga resultat")
+            Text(searchText.isEmpty ? "Inga trådar än" : "Inga resultat")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(textMuted)
-            Text(searchText.isEmpty ? "Dina samtal sparas h\u00e4r automatiskt" : "Prova ett annat s\u00f6kord")
+            Text(searchText.isEmpty ? "Dina samtal sparas här automatiskt" : "Prova ett annat sökord")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
             Spacer()
@@ -200,9 +200,9 @@ struct ThreadListView: View {
 
         var result: [(String, [Thread])] = []
         if !today.isEmpty { result.append(("Idag", today)) }
-        if !yesterday.isEmpty { result.append(("Ig\u00e5r", yesterday)) }
+        if !yesterday.isEmpty { result.append(("Igår", yesterday)) }
         if !thisWeek.isEmpty { result.append(("Denna vecka", thisWeek)) }
-        if !older.isEmpty { result.append(("\u00c4ldre", older)) }
+        if !older.isEmpty { result.append(("Äldre", older)) }
         return result
     }
 }

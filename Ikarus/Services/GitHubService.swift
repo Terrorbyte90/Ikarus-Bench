@@ -65,14 +65,24 @@ class GitHubService: ObservableObject {
         try await Task.sleep(nanoseconds: 1_500_000_000)
     }
     
-    func triggerBuild() async throws -> BuildStatus {
+    func triggerBuild() async throws -> CodeThread.BuildStatus {
         // Simulate build trigger
         try await Task.sleep(nanoseconds: 3_000_000_000)
         return .success(lastBuild: Date())
     }
     
-    func getBuildStatus() async -> BuildStatus {
+    func getBuildStatus() async -> CodeThread.BuildStatus {
         return .success(lastBuild: Date().addingTimeInterval(-180))
+    }
+    
+    func listRepoFiles(owner: String, repo: String) async throws -> [String] {
+        // Stub — returns empty list until real implementation
+        return []
+    }
+    
+    func getRepoFileContent(owner: String, repo: String, path: String) async throws -> String {
+        // Stub — returns empty string until real implementation
+        return ""
     }
 }
 

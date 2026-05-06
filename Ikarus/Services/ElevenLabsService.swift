@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 
 @MainActor
-class ElevenLabsService: ObservableObject {
+class ElevenLabsService: NSObject, ObservableObject {
     static let shared = ElevenLabsService()
     
     private let baseURL = "https://api.elevenlabs.io/v1"
@@ -14,7 +14,7 @@ class ElevenLabsService: ObservableObject {
     
     private var audioPlayer: AVAudioPlayer?
     
-    private init() {}
+    private override init() {}
     
     func textToSpeech(text: String, voiceId: String = "EXAVITQu4vr4xnSDxMaL") async throws -> Data {
         let url = URL(string: "\(baseURL)/text-to-speech/\(voiceId)")!
@@ -74,6 +74,7 @@ class ElevenLabsService: ObservableObject {
 }
 
 struct ElevenLabsVoice: Identifiable, Codable {
+    var id: String { voiceId }
     let voiceId: String
     let name: String
     let category: String

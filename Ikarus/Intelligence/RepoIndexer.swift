@@ -84,7 +84,7 @@ final class RepoIndexer: ObservableObject {
 
         do {
             // 1. Hämta fillistan
-            let paths = try await githubService.listFiles(owner: owner, repo: repo)
+            let paths = try await githubService.listRepoFiles(owner: owner, repo: repo)
             let swiftPaths = paths.filter { $0.hasSuffix(".swift") }
             let total = Double(swiftPaths.count)
             guard total > 0 else {
@@ -120,7 +120,7 @@ final class RepoIndexer: ObservableObject {
 
     // MARK: - Analysera enskild fil
     private func analyzeFile(path: String, owner: String, repo: String) async -> RepoFile? {
-        guard let content = try? await githubService.getFileContent(owner: owner, repo: repo, path: path) else {
+        guard let content = try? await githubService.getRepoFileContent(owner: owner, repo: repo, path: path) else {
             return nil
         }
 
@@ -172,15 +172,15 @@ final class RepoIndexer: ObservableObject {
             ["role": "user",   "content": "Fil: \(path)\n\n\(truncated)"]
         ]
 
-        guard let response = try? await openRouterService.sendMessage(
-            messages: messages,
-            modelSlug: "local/qwen1.7b",
-            stream: false
+        guard let response = try? await openRouterService.chatCompletion(
+            messages: messages.map { OpenRouterMessage(role: $0["role"]!, content: $0["content"]!) },
+            model: "local/qwen1.7b"
         ) else { return nil }
 
         // Enkel JSON-parsing
+        let responseText = response.choices.first?.message.content ?? ""
         guard
-            let data = response.data(using: .utf8),
+            let data = responseText.data(using: String.Encoding.utf8),
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let purpose = json["purpose"] as? String
         else { return nil }

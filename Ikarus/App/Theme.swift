@@ -50,8 +50,6 @@ struct Theme {
     static let modelRowHover = Color(hex: "F8F8F8")
     static let modelRowSelected = Color(hex: "E8F5F5")
     static let pushButtonBackground = Color(hex: "E8F5F5")
-    static let searchBackground = Color(hex: "F5F5F5")
-    static let badgeBackground = Color(hex: "E8F5F5")
     static let buildStatusIdle = Color(hex: "8E8E93")
     static let buildStatusBuilding = Color(hex: "2A7A7F")
     static let buildStatusSuccess = Color(hex: "27AE60")

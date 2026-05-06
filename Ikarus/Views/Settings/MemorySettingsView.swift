@@ -235,16 +235,6 @@ struct MemorySettingsView: View {
     }
 }
 
-// MARK: - AppMemory model (om ej definierad i Settings.swift)
-// Denna struct är fallback — ta bort om AppMemory redan finns i Settings.swift
-struct AppMemory: Identifiable, Codable {
-    var id: String = UUID().uuidString
-    let content: String
-    let category: String
-    let createdAt: Date
-    let confidence: Double
-}
-
 #Preview {
     MemorySettingsView()
 }

@@ -18,7 +18,7 @@ struct APIKeyRow: View {
     private var maskedKey: String {
         guard !apiKey.isEmpty else { return "" }
         let suffix = String(apiKey.suffix(4))
-        return "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}" + suffix
+        return "••••••••" + suffix
     }
 
     var body: some View {
