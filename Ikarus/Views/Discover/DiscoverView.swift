@@ -185,10 +185,10 @@ struct DiscoverView: View {
             Image(systemName: "newspaper")
                 .font(.system(size: 44))
                 .foregroundColor(Color(hex: "D1D1D6"))
-            Text("Inga nyheter h\u00e4r")
+            Text("Inga nyheter h\u{00e4}r")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(textMuted)
-            Text("Prova en annan kategori eller dra f\u00f6r att uppdatera")
+            Text("Prova en annan kategori eller dra f\u{00f6}r att uppdatera")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
                 .multilineTextAlignment(.center)
@@ -277,7 +277,7 @@ struct ArticleDetailView: View {
                         // Sources
                         if !article.sources.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("K\u00e4llor")
+                                Text("K\u{00e4}llor")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(textMuted)
                                 ForEach(article.sources, id: \.url) { source in

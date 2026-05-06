@@ -48,7 +48,7 @@ struct ThreadListView: View {
                 ChatView(existingThread: thread)
             }
         }
-        .alert("Ta bort tr\u00e5d?", isPresented: $showingDeleteAlert) {
+        .alert("Ta bort tr\u{00e5}d?", isPresented: $showingDeleteAlert) {
             Button("Ta bort", role: .destructive) {
                 if let t = threadToDelete {
                     storage.deleteThread(t)
@@ -56,7 +56,7 @@ struct ThreadListView: View {
             }
             Button("Avbryt", role: .cancel) {}
         } message: {
-            Text("Den h\u00e4r tr\u00e5den raderas permanent.")
+            Text("Den h\u{00e4}r tr\u{00e5}den raderas permanent.")
         }
     }
 
@@ -64,7 +64,7 @@ struct ThreadListView: View {
 
     private var header: some View {
         HStack {
-            Text("Tr\u00e5dar")
+            Text("Tr\u{00e5}dar")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(textPrimary)
 

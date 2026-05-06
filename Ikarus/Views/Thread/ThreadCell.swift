@@ -81,13 +81,13 @@ struct ThreadCell: View {
     VStack(spacing: 0) {
         ThreadCell(thread: Thread(
             title: "SwiftUI animation med spring",
-            preview: "Hur anv\u00e4nder man .spring() korrekt i SwiftUI f\u00f6r att f\u00e5 en sm\u00f6dig bounce-effekt?",
+            preview: "Hur anv\u{00e4}nder man .spring() korrekt i SwiftUI f\u{00f6}r att f\u{00e5} en sm\u{00f6}dig bounce-effekt?",
             isCodeThread: false
         ))
         Divider().padding(.leading, 70)
         ThreadCell(thread: Thread(
             title: "Refaktorera ChatView",
-            preview: "Dela upp ChatView i mindre komponenter och l\u00e4gg logiken i en ViewModel.",
+            preview: "Dela upp ChatView i mindre komponenter och l\u{00e4}gg logiken i en ViewModel.",
             isCodeThread: true,
             repoName: "Ikarus"
         ))
