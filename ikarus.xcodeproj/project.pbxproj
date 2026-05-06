@@ -6,47 +6,8 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		9B3DADB60000000100000001 /* llama.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B3DADB50000000100000001 /* llama.xcframework */; };
-		9B3DADB70000000100000001 /* llama.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 9B3DADB50000000100000001 /* llama.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-/* End PBXBuildFile section */
-
-/* Begin PBXContainerItemProxy section */
-		9B3DAD9A2FA8907800C0B65F /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 9B3DAD842FA8907300C0B65F /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 9B3DAD8B2FA8907300C0B65F;
-			remoteInfo = ikarus;
-		};
-		9B3DADA42FA8907800C0B65F /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 9B3DAD842FA8907300C0B65F /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 9B3DAD8B2FA8907300C0B65F;
-			remoteInfo = ikarus;
-		};
-/* End PBXContainerItemProxy section */
-
-/* Begin PBXCopyFilesBuildPhase section */
-		9B3DADB80000000100000001 /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				9B3DADB70000000100000001 /* llama.xcframework in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXCopyFilesBuildPhase section */
-
 /* Begin PBXFileReference section */
 		9B3DAD8C2FA8907300C0B65F /* ikarus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ikarus.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B3DAD992FA8907800C0B65F /* ikarusTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ikarusTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B3DADA32FA8907800C0B65F /* ikarusUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ikarusUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B3DADB50000000100000001 /* llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = llama.xcframework; path = Ikarus/Vendor/llama.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -55,35 +16,10 @@
 			path = Ikarus;
 			sourceTree = "<group>";
 		};
-		9B3DAD9C2FA8907800C0B65F /* ikarusTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ikarusTests;
-			sourceTree = "<group>";
-		};
-		9B3DADA62FA8907800C0B65F /* ikarusUITests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ikarusUITests;
-			sourceTree = "<group>";
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		9B3DAD892FA8907300C0B65F /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				9B3DADB60000000100000001 /* llama.xcframework in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B3DAD962FA8907800C0B65F /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B3DADA02FA8907800C0B65F /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -97,10 +33,7 @@
 			isa = PBXGroup;
 			children = (
 				9B3DAD8E2FA8907300C0B65F /* ikarus */,
-				9B3DAD9C2FA8907800C0B65F /* ikarusTests */,
-				9B3DADA62FA8907800C0B65F /* ikarusUITests */,
 				9B3DAD8D2FA8907300C0B65F /* Products */,
-				9B3DADB50000000100000001 /* llama.xcframework */,
 			);
 			sourceTree = "<group>";
 		};
@@ -108,8 +41,6 @@
 			isa = PBXGroup;
 			children = (
 				9B3DAD8C2FA8907300C0B65F /* ikarus.app */,
-				9B3DAD992FA8907800C0B65F /* ikarusTests.xctest */,
-				9B3DADA32FA8907800C0B65F /* ikarusUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,7 +55,6 @@
 				9B3DAD882FA8907300C0B65F /* Sources */,
 				9B3DAD892FA8907300C0B65F /* Frameworks */,
 				9B3DAD8A2FA8907300C0B65F /* Resources */,
-				9B3DADB80000000100000001 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -140,52 +70,6 @@
 			productReference = 9B3DAD8C2FA8907300C0B65F /* ikarus.app */;
 			productType = "com.apple.product-type.application";
 		};
-		9B3DAD982FA8907800C0B65F /* ikarusTests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 9B3DADB02FA8907800C0B65F /* Build configuration list for PBXNativeTarget "ikarusTests" */;
-			buildPhases = (
-				9B3DAD952FA8907800C0B65F /* Sources */,
-				9B3DAD962FA8907800C0B65F /* Frameworks */,
-				9B3DAD972FA8907800C0B65F /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				9B3DAD9B2FA8907800C0B65F /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				9B3DAD9C2FA8907800C0B65F /* ikarusTests */,
-			);
-			name = ikarusTests;
-			packageProductDependencies = (
-			);
-			productName = ikarusTests;
-			productReference = 9B3DAD992FA8907800C0B65F /* ikarusTests.xctest */;
-			productType = "com.apple.product-type.bundle.unit-test";
-		};
-		9B3DADA22FA8907800C0B65F /* ikarusUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 9B3DADB32FA8907800C0B65F /* Build configuration list for PBXNativeTarget "ikarusUITests" */;
-			buildPhases = (
-				9B3DAD9F2FA8907800C0B65F /* Sources */,
-				9B3DADA02FA8907800C0B65F /* Frameworks */,
-				9B3DADA12FA8907800C0B65F /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				9B3DADA52FA8907800C0B65F /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				9B3DADA62FA8907800C0B65F /* ikarusUITests */,
-			);
-			name = ikarusUITests;
-			packageProductDependencies = (
-			);
-			productName = ikarusUITests;
-			productReference = 9B3DADA32FA8907800C0B65F /* ikarusUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -198,14 +82,6 @@
 				TargetAttributes = {
 					9B3DAD8B2FA8907300C0B65F = {
 						CreatedOnToolsVersion = 26.1;
-					};
-					9B3DAD982FA8907800C0B65F = {
-						CreatedOnToolsVersion = 26.1;
-						TestTargetID = 9B3DAD8B2FA8907300C0B65F;
-					};
-					9B3DADA22FA8907800C0B65F = {
-						CreatedOnToolsVersion = 26.1;
-						TestTargetID = 9B3DAD8B2FA8907300C0B65F;
 					};
 				};
 			};
@@ -224,28 +100,12 @@
 			projectRoot = "";
 			targets = (
 				9B3DAD8B2FA8907300C0B65F /* ikarus */,
-				9B3DAD982FA8907800C0B65F /* ikarusTests */,
-				9B3DADA22FA8907800C0B65F /* ikarusUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		9B3DAD8A2FA8907300C0B65F /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B3DAD972FA8907800C0B65F /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B3DADA12FA8907800C0B65F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -262,34 +122,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		9B3DAD952FA8907800C0B65F /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		9B3DAD9F2FA8907800C0B65F /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
-
-/* Begin PBXTargetDependency section */
-		9B3DAD9B2FA8907800C0B65F /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 9B3DAD8B2FA8907300C0B65F /* ikarus */;
-			targetProxy = 9B3DAD9A2FA8907800C0B65F /* PBXContainerItemProxy */;
-		};
-		9B3DADA52FA8907800C0B65F /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 9B3DAD8B2FA8907300C0B65F /* ikarus */;
-			targetProxy = 9B3DADA42FA8907800C0B65F /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		9B3DADAB2FA8907800C0B65F /* Debug */ = {
@@ -418,7 +251,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = ikarus/Ikarus.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Ikarus/Resources/Ikarus.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = G648H762LD;
@@ -443,8 +276,6 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "ikarus/Ikarus-Bridging-Header.h";
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -455,7 +286,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = ikarus/Ikarus.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Ikarus/Resources/Ikarus.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = G648H762LD;
@@ -480,94 +311,8 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "ikarus/Ikarus-Bridging-Header.h";
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		9B3DADB12FA8907800C0B65F /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = G648H762LD;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = FuturaLuna.ikarusTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ikarus.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ikarus";
-			};
-			name = Debug;
-		};
-		9B3DADB22FA8907800C0B65F /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = G648H762LD;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.1;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = FuturaLuna.ikarusTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ikarus.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ikarus";
-			};
-			name = Release;
-		};
-		9B3DADB42FA8907800C0B65F /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = G648H762LD;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = FuturaLuna.ikarusUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = ikarus;
-			};
-			name = Debug;
-		};
-		9B3DADB52FA8907800C0B65F /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = G648H762LD;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = FuturaLuna.ikarusUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = NO;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = ikarus;
 			};
 			name = Release;
 		};
@@ -588,24 +333,6 @@
 			buildConfigurations = (
 				9B3DADAE2FA8907800C0B65F /* Debug */,
 				9B3DADAF2FA8907800C0B65F /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		9B3DADB02FA8907800C0B65F /* Build configuration list for PBXNativeTarget "ikarusTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				9B3DADB12FA8907800C0B65F /* Debug */,
-				9B3DADB22FA8907800C0B65F /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		9B3DADB32FA8907800C0B65F /* Build configuration list for PBXNativeTarget "ikarusUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				9B3DADB42FA8907800C0B65F /* Debug */,
-				9B3DADB52FA8907800C0B65F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
