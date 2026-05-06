@@ -116,14 +116,14 @@ struct ChatView: View {
         inputText = ""
         isGenerating = true
 
-        let agentMode = agentRouter.routeMessage(userInput)
-        let modelId = agentRouter.getModelForMode(agentMode)
+        let agentMode = agentRouter.quickRoute(for: userInput)
+        let modelId = agentMode.defaultModelSlug
         let model = AIModel.allModels.first { $0.id == modelId } ?? AIModel.defaultModel
         selectedModel = model
 
         Task {
             do {
-                let systemPrompt = agentRouter.getSystemPrompt(for: agentMode, repoName: "", branch: "")
+                let systemPrompt = agentMode.systemPrompt
                 let assistantMessage = Message(role: .assistant, content: "", modelUsed: model.id)
                 messages.append(assistantMessage)
 
