@@ -20,17 +20,18 @@ final class PromptIntelligence: ObservableObject {
         defer { isEnhancing = false }
 
         let systemPrompt = SystemPrompts.promptEnhancer
-        let messages: [[String: String]] = [
-            ["role": "system", "content": systemPrompt],
-            ["role": "user",   "content": rawPrompt]
+        let messages = [
+            OpenRouterMessage(role: "system", content: systemPrompt),
+            OpenRouterMessage(role: "user", content: rawPrompt)
         ]
 
         do {
-            let enhanced = try await openRouterService.sendMessage(
+            let response = try await openRouterService.chatCompletion(
                 messages: messages,
-                modelSlug: "openai/gpt-oss-120b",  // Snabb modell för enhancement
-                stream: false
+                model: "openai/gpt-oss-120b",  // Snabb modell för enhancement
+                temperature: 0.7
             )
+            let enhanced = response.choices.first?.message.content ?? rawPrompt
             lastEnhancedPrompt = enhanced
             return enhanced
         } catch {
@@ -65,17 +66,18 @@ final class PromptIntelligence: ObservableObject {
         let conversation = messages.joined(separator: "\n")
         let systemPrompt = SystemPrompts.memoryExtractor
 
-        let payload: [[String: String]] = [
-            ["role": "system", "content": systemPrompt],
-            ["role": "user",   "content": conversation]
+        let payload = [
+            OpenRouterMessage(role: "system", content: systemPrompt),
+            OpenRouterMessage(role: "user", content: conversation)
         ]
 
         do {
-            let jsonString = try await openRouterService.sendMessage(
+            let response = try await openRouterService.chatCompletion(
                 messages: payload,
-                modelSlug: "local/qwen1.7b",
-                stream: false
+                model: "local/qwen1.7b",
+                temperature: 0.7
             )
+            let jsonString = response.choices.first?.message.content ?? ""
             return parseMemoryCandidates(from: jsonString)
         } catch {
             return []

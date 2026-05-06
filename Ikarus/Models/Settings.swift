@@ -20,6 +20,9 @@ struct AppSettings: Codable {
     var totalCost: Double
     var dailyCosts: [String: Double]
     var monthlyCosts: [String: Double]
+    var totalMessages: Int
+    var costPerModel: [String: Double]
+    var memories: [AppMemory]
     
     enum AppTheme: String, Codable {
         case system, light, dark
@@ -57,7 +60,10 @@ struct AppSettings: Codable {
             answerFormat: .detailed,
             totalCost: 0.0,
             dailyCosts: [:],
-            monthlyCosts: [:]
+            monthlyCosts: [:],
+            totalMessages: 0,
+            costPerModel: [:],
+            memories: []
         )
     }
 }

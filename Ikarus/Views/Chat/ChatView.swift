@@ -160,7 +160,7 @@ struct ChatView: View {
                 }
 
                 if currentThread == nil {
-                    currentThread = Thread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
+                    currentThread = Thread(title: String(userInput.prefix(50)), preview: userInput, messages: messages) // Test
                     storageService.addThread(currentThread!)
                 } else {
                     currentThread?.messages = messages
@@ -179,6 +179,12 @@ struct ChatView: View {
 extension ChatView {
     init(previewMessages: [Message] = []) {
         _messages = State(initialValue: previewMessages)
+        _currentThread = State(initialValue: nil)
+    }
+
+    init(existingThread: Thread) {
+        _messages = State(initialValue: existingThread.messages)
+        _currentThread = State(initialValue: existingThread)
     }
 }
 

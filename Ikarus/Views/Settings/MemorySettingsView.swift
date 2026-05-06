@@ -21,7 +21,7 @@ struct MemorySettingsView: View {
         let all = storage.settings.memories
         if searchText.isEmpty { return all }
         return all.filter { $0.content.localizedCaseInsensitiveContains(searchText) ||
-                            $0.category.localizedCaseInsensitiveContains(searchText) }
+                            $0.category.rawValue.localizedCaseInsensitiveContains(searchText) }
     }
 
     var body: some View {
@@ -179,7 +179,7 @@ struct MemorySettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
-                    Text(memory.category.capitalized)
+                    Text(memory.category.rawValue)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(categoryColor(memory.category))
                         .padding(.horizontal, 6)
@@ -187,7 +187,7 @@ struct MemorySettingsView: View {
                         .background(categoryColor(memory.category).opacity(0.10))
                         .clipShape(Capsule())
 
-                    Text(memory.createdAt.formatted(date: .abbreviated, time: .omitted))
+                    Text(memory.timestamp.formatted(date: .abbreviated, time: .omitted))
                         .font(.system(size: 11))
                         .foregroundColor(textFaint)
                 }
@@ -212,25 +212,19 @@ struct MemorySettingsView: View {
     }
 
     // MARK: - Helpers
-    private func categoryIcon(_ category: String) -> String {
-        switch category.lowercased() {
-        case "yrke", "profession": return "briefcase"
-        case "preferens", "preference": return "heart"
-        case "projekt", "project": return "folder"
-        case "väna", "habit": return "repeat"
-        case "åsikt", "opinion": return "bubble.left"
-        default: return "brain"
-        }
+    private func categoryIcon(_ category: MemoryCategory) -> String {
+        category.icon
     }
 
-    private func categoryColor(_ category: String) -> Color {
-        switch category.lowercased() {
-        case "yrke", "profession": return Color(hex: "FF9F0A")
-        case "preferens", "preference": return Color(hex: "FF3B30")
-        case "projekt", "project": return teal
-        case "väna", "habit": return Color(hex: "34C759")
-        case "åsikt", "opinion": return Color(hex: "7A5AF8")
-        default: return Color(hex: "8E8E93")
+    private func categoryColor(_ category: MemoryCategory) -> Color {
+        switch category {
+        case .profession:  return Color(hex: "FF9F0A")
+        case .preference:  return Color(hex: "FF3B30")
+        case .project:     return teal
+        case .habit:       return Color(hex: "34C759")
+        case .opinion:     return Color(hex: "7A5AF8")
+        case .fact:        return Color(hex: "5AC8FA")
+        case .other:       return Color(hex: "8E8E93")
         }
     }
 }

@@ -53,7 +53,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingModelSelector) {
-            ModelSelectorSheet(target: modelSelectorTarget)
+            ModelSelectorSheet(selectedModel: modelBindingForSheet)
         }
         .sheet(isPresented: $showingCustomInstructions) {
             CustomInstructionsSheet()
@@ -404,20 +404,41 @@ struct SettingsView: View {
 
     private func modelBadge(_ id: String) -> String? {
         guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return nil }
-        switch model.tier {
-        case .local: return "LOCAL"
-        case .pro: return "PRO"
-        case .max: return "MAX"
-        }
+        if model.isLocal { return "LOCAL" }
+        if model.isMax { return "MAX" }
+        if model.isPro { return "PRO" }
+        return nil
     }
 
     private func modelBadgeColor(_ id: String) -> Color {
         guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return teal }
-        switch model.tier {
-        case .local: return teal
-        case .pro: return Color(hex: "7A5AF8")
-        case .max: return Color(hex: "FF9F0A")
-        }
+        if model.isLocal { return teal }
+        if model.isMax { return Color(hex: "FF9F0A") }
+        if model.isPro { return Color(hex: "7A5AF8") }
+        return teal
+    }
+
+    private var modelBindingForSheet: Binding<AIModel> {
+        Binding<AIModel>(
+            get: {
+                let modelId: String
+                switch modelSelectorTarget {
+                case .chat: modelId = settings.selectedModelId
+                case .code: modelId = settings.codeModelId
+                case .image: modelId = settings.imageGenModelId
+                case .video: modelId = settings.videoGenModelId
+                }
+                return AIModel.allModels.first { $0.id == modelId } ?? AIModel.allModels[0]
+            },
+            set: { newModel in
+                switch modelSelectorTarget {
+                case .chat: storage.updateSetting(\.selectedModelId, value: newModel.id)
+                case .code: storage.updateSetting(\.codeModelId, value: newModel.id)
+                case .image: storage.updateSetting(\.imageGenModelId, value: newModel.id)
+                case .video: storage.updateSetting(\.videoGenModelId, value: newModel.id)
+                }
+            }
+        )
     }
 
     private func monthKey() -> String {

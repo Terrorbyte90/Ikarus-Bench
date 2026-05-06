@@ -82,7 +82,7 @@ struct MessageBubble: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in
-                    switch part.element {
+                    switch part {
                     case .text(let t):
                         if !t.trimmingCharacters(in: .whitespaces).isEmpty {
                             Text(t)
