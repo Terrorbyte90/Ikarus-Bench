@@ -6,7 +6,7 @@ struct ChatView: View {
     @StateObject private var costTracker = CostTrackerService.shared
     @StateObject private var agentRouter = AgentRouter.shared
 
-    @State private var messages: [Message] = []
+    @State private var messages: [Message]
     @State private var currentThread: Thread?
     @State private var selectedModel: AIModel = AIModel.defaultModel
     @State private var showModelSelector = false
@@ -174,6 +174,25 @@ struct ChatView: View {
     }
 }
 
-#Preview {
+// MARK: - Init
+
+extension ChatView {
+    init(previewMessages: [Message] = []) {
+        _messages = State(initialValue: previewMessages)
+    }
+}
+
+// MARK: - Preview
+
+#Preview("Tomt läge") {
     ChatView()
+}
+
+#Preview("Med meddelanden") {
+    ChatView(previewMessages: [
+        Message(role: .user, content: "Vad är skillnaden mellan en struct och en klass i Swift?"),
+        Message(role: .assistant, content: "**Struct** är en värdetyp (value type) medan **class** är en referenstyp (reference type).\n\n- Structs kopieras när de tilldelas, classes delar referens.\n- Structs har automatisk memberwise init, classes kräver egen init.\n- Båda kan ha properties och methods, men classes stödjer arv.\n\nI SwiftUI används nästan uteslutande structs för views.", modelUsed: "openai/gpt-4o"),
+        Message(role: .user, content: "Tack, det var tydligt!"),
+        Message(role: .assistant, content: "Varsågod! 😊 Har du fler frågor om Swift är det bara att fråga.", modelUsed: "openai/gpt-4o"),
+    ])
 }
