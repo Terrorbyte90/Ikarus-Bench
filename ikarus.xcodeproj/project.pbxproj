@@ -46,13 +46,13 @@
 		9B3DAD8C2FA8907300C0B65F /* ikarus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ikarus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B3DAD992FA8907800C0B65F /* ikarusTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ikarusTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B3DADA32FA8907800C0B65F /* ikarusUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ikarusUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B3DADB50000000100000001 /* llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = llama.xcframework; path = ikarus/Vendor/llama.xcframework; sourceTree = "<group>"; };
+		9B3DADB50000000100000001 /* llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = llama.xcframework; path = Ikarus/Vendor/llama.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		9B3DAD8E2FA8907300C0B65F /* ikarus */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = ikarus;
+			path = Ikarus;
 			sourceTree = "<group>";
 		};
 		9B3DAD9C2FA8907800C0B65F /* ikarusTests */ = {
