@@ -160,7 +160,7 @@ struct ChatView: View {
                 }
 
                 if currentThread == nil {
-                    currentThread = Thread(title: String(userInput.prefix(50)), messages: messages)
+                    currentThread = Thread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
                     storageService.addThread(currentThread!)
                 } else {
                     currentThread?.messages = messages
