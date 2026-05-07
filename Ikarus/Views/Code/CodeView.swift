@@ -477,6 +477,10 @@ struct CodeView: View {
             }
 
             do {
+                messages[index].thinkingSteps = [
+                    Message.ThinkingStep(title: "Router valde \(agentType.displayName)", isComplete: true),
+                    Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
+                ]
                 let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
                 messages[index].thinkingSteps = initialAgentSteps(agent: agentType, context: codeContext)
                 if selectedModel.isLocal {
@@ -570,10 +574,12 @@ struct CodeView: View {
 
         IDE-arbetsflöde:
         - Behandla detta som ett aktivt kodprojekt och agera som en senior autonom IDE/agent.
-        - Läs repo-, branch-, build- och filkontexten nedan innan du svarar.
+        - Du har verktygsresultat nedan: GitHub repo, branch, filträd, relevanta filutdrag, commits och buildstatus.
+        - Läs verktygsresultaten innan du svarar. Gissa inte om något saknas; säg vilket verktygssteg/data som saknas.
         - Arbeta i loop: 1) förstå målet, 2) identifiera relevanta filer, 3) hitta rotorsak/designbeslut, 4) ge minsta säkra ändring, 5) verifiera.
-        - Svara med minsta användbara nästa steg: fix, diagnos, plan eller exakt kod. Undvik långa generella resonemang.
-        - Om du föreslår ändringar: ange exakt filväg, vad som ändras, varför, risk, och verifieringskommando/test.
+        - Svara med minsta användbara nästa steg: konkret fix, diagnos, plan eller exakt kod. Undvik långa generella resonemang.
+        - Om du föreslår ändringar: ange exakt filväg, patch-liknande ändring, varför, risk, och verifieringskommando/test.
+        - Om du kan härleda en ändring från filutdragen: skriv den direkt som kodblock eller punktvis patch. Vänta inte på mer information i onödan.
         - När kontexten innehåller filutdrag måste du använda dem före generella råd.
         - Om du saknar en viktig fil: namnge exakt vilken fil och varför den behövs.
         - För buggar/prestanda: prioritera rotorsak och konkret åtgärd över långa förklaringar.
@@ -617,8 +623,19 @@ struct CodeView: View {
     }
 
     private func buildCodeContext(for agent: AgentType, prompt: String) async -> String {
+        guard github.isConfigured else {
+            return """
+            GitHub: Token saknas.
+            Verktygsstatus: Repo- och filverktyg kunde inte köras. Be användaren lägga in GitHub-token i Inställningar eller välj en lokal/extern filkontext.
+            Aktiv agent: \(agent.displayName)
+            """
+        }
         guard let repo = github.currentRepo else {
-            return "GitHub: Inget repo valt i Ikarus Code."
+            return """
+            GitHub: Inget repo valt i Ikarus Code.
+            Verktygsstatus: Repo-verktyg redo men saknar vald repository. Be användaren välja repo/branch via GitHub-knappen, eller svara generellt om uppgiften inte kräver repo.
+            Aktiv agent: \(agent.displayName)
+            """
         }
 
         let branch = github.selectedBranch ?? repo.selectedBranch ?? repo.defaultBranch
@@ -630,18 +647,22 @@ struct CodeView: View {
         ]
 
         do {
-            let files = try await github.listRepoFiles(ownerRepo: repo.fullName, branch: branch)
+            let files = try await withTimeout(seconds: 8) {
+                try await github.listRepoFiles(ownerRepo: repo.fullName, branch: branch)
+            }
             let relevant = relevantFiles(from: files, prompt: prompt, agent: agent)
             if !relevant.isEmpty {
-                sections.append("Mest relevanta filer:\n\(relevant.prefix(30).map { "- \($0)" }.joined(separator: "\n"))")
+                sections.append("Mest relevanta filer:\n\(relevant.prefix(24).map { "- \($0)" }.joined(separator: "\n"))")
             }
 
-            let snippets = await fileSnippets(ownerRepo: repo.fullName, branch: branch, files: Array(relevant.prefix(5)))
+            let snippets = await fileSnippets(ownerRepo: repo.fullName, branch: branch, files: Array(relevant.prefix(4)))
             if !snippets.isEmpty {
                 sections.append("Filutdrag för analys:\n\(snippets.joined(separator: "\n\n"))")
             }
 
-            let commits = try? await github.listRecentCommits(ownerRepo: repo.fullName, branch: branch, limit: 5)
+            let commits = try? await withTimeout(seconds: 4) {
+                try await github.listRecentCommits(ownerRepo: repo.fullName, branch: branch, limit: 5)
+            }
             if let commits, !commits.isEmpty {
                 sections.append("Senaste commits:\n\(commits.map { "- \($0.sha) \($0.message) (\($0.author))" }.joined(separator: "\n"))")
             }
@@ -705,9 +726,11 @@ struct CodeView: View {
     private func fileSnippets(ownerRepo: String, branch: String, files: [String]) async -> [String] {
         var snippets: [String] = []
         for path in files {
-            guard snippets.count < 5 else { break }
+            guard snippets.count < 4 else { break }
             do {
-                let content = try await github.getRepoFileContent(ownerRepo: ownerRepo, path: path, branch: branch)
+                let content = try await withTimeout(seconds: 5) {
+                    try await github.getRepoFileContent(ownerRepo: ownerRepo, path: path, branch: branch)
+                }
                 let trimmed = compactSnippet(content)
                 guard !trimmed.isEmpty else { continue }
                 snippets.append("""
@@ -727,9 +750,26 @@ struct CodeView: View {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
         let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let selected = nonEmpty.prefix(90)
+        let selected = nonEmpty.prefix(60)
         let snippet = selected.joined(separator: "\n")
-        return String(snippet.prefix(8_000))
+        return String(snippet.prefix(5_500))
+    }
+
+    private func withTimeout<T>(seconds: Double, operation: @escaping () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw CodeAgentError.timeout
+            }
+            guard let result = try await group.next() else {
+                throw CodeAgentError.timeout
+            }
+            group.cancelAll()
+            return result
+        }
     }
 
     private func languageHint(for path: String) -> String {
@@ -895,6 +935,17 @@ struct CodeView: View {
         case .building: return teal
         case .success:  return Color(hex: "34C759")
         case .failure:  return Color(hex: "FF3B30")
+        }
+    }
+}
+
+private enum CodeAgentError: LocalizedError {
+    case timeout
+
+    var errorDescription: String? {
+        switch self {
+        case .timeout:
+            return "Verktyget tog för lång tid och avbröts."
         }
     }
 }

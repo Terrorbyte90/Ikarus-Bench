@@ -16,6 +16,10 @@ class GitHubService: ObservableObject {
     
     private let selectedRepoKey = "ikarus_github_selected_repo"
     private let selectedBranchKey = "ikarus_github_selected_branch"
+    private var fileTreeCache: [String: (date: Date, files: [String])] = [:]
+    private var fileContentCache: [String: (date: Date, content: String)] = [:]
+    private var commitsCache: [String: (date: Date, commits: [GitHubCommitSummary])] = [:]
+    private let cacheTTL: TimeInterval = 120
 
     private init() {
         restoreSelection()
@@ -30,6 +34,9 @@ class GitHubService: ObservableObject {
         updated.selectedBranch = branch ?? repo.selectedBranch ?? repo.defaultBranch
         currentRepo = updated
         selectedBranch = updated.selectedBranch
+        fileTreeCache.removeAll()
+        fileContentCache.removeAll()
+        commitsCache.removeAll()
         if let data = try? JSONEncoder().encode(updated) {
             UserDefaults.standard.set(data, forKey: selectedRepoKey)
         }
@@ -163,15 +170,27 @@ class GitHubService: ObservableObject {
     }
 
     func listRepoFiles(ownerRepo: String, branch: String? = nil) async throws -> [String] {
-        let url = apiURL("repos", ownerRepo, "git", "trees", branch ?? "HEAD", queryItems: [
+        let ref = branch ?? "HEAD"
+        let key = "\(ownerRepo)#\(ref)#tree"
+        if let cached = fileTreeCache[key], Date().timeIntervalSince(cached.date) < cacheTTL {
+            return cached.files
+        }
+        let url = apiURL("repos", ownerRepo, "git", "trees", ref, queryItems: [
             URLQueryItem(name: "recursive", value: "1")
         ])
         let data = try await githubData(for: url)
         let tree = try JSONDecoder().decode(GitTreeResponse.self, from: data)
-        return tree.tree.filter { $0.type == "blob" }.map(\.path).sorted()
+        let files = tree.tree.filter { $0.type == "blob" }.map(\.path).sorted()
+        fileTreeCache[key] = (Date(), files)
+        return files
     }
 
     func getRepoFileContent(ownerRepo: String, path: String, branch: String? = nil) async throws -> String {
+        let ref = branch ?? "HEAD"
+        let key = "\(ownerRepo)#\(ref)#\(path)"
+        if let cached = fileContentCache[key], Date().timeIntervalSince(cached.date) < cacheTTL {
+            return cached.content
+        }
         let data = try await githubData(for: apiURL("repos", ownerRepo, "contents", path, queryItems: branch.map {
             [URLQueryItem(name: "ref", value: $0)]
         } ?? []))
@@ -181,10 +200,16 @@ class GitHubService: ObservableObject {
               let text = String(data: decoded, encoding: .utf8) else {
             throw GitHubServiceError.invalidContent
         }
+        fileContentCache[key] = (Date(), text)
         return text
     }
 
     func listRecentCommits(ownerRepo: String, branch: String? = nil, limit: Int = 5) async throws -> [GitHubCommitSummary] {
+        let ref = branch ?? "HEAD"
+        let key = "\(ownerRepo)#\(ref)#commits#\(limit)"
+        if let cached = commitsCache[key], Date().timeIntervalSince(cached.date) < cacheTTL {
+            return cached.commits
+        }
         var query = [
             URLQueryItem(name: "per_page", value: String(max(1, min(limit, 20))))
         ]
@@ -193,7 +218,7 @@ class GitHubService: ObservableObject {
         }
         let data = try await githubData(for: apiURL("repos", ownerRepo, "commits", queryItems: query))
         let commits = try JSONDecoder().decode([GitHubCommitResponse].self, from: data)
-        return commits.map { item in
+        let summaries = commits.map { item in
             GitHubCommitSummary(
                 sha: String(item.sha.prefix(7)),
                 message: item.commit.message.components(separatedBy: "\n").first ?? item.commit.message,
@@ -201,6 +226,8 @@ class GitHubService: ObservableObject {
                 date: item.commit.author?.date ?? ""
             )
         }
+        commitsCache[key] = (Date(), summaries)
+        return summaries
     }
 
     func createOrUpdateFile(ownerRepo: String, path: String, content: String, message: String, branch: String) async throws {
