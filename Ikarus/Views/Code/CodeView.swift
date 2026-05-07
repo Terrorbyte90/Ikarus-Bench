@@ -21,6 +21,7 @@ struct CodeView: View {
     @State private var buildStatus: CodeThread.BuildStatus = .idle
     @State private var showBuildStatus: Bool = false
     @State private var githubError: String?
+    @State private var keyboardHeight: CGFloat = 0
     @FocusState private var inputFocused: Bool
 
     private let teal        = Color(hex: "2A7A7F")
@@ -35,48 +36,43 @@ struct CodeView: View {
     }
 
     var body: some View {
-        ZStack {
-            bg.ignoresSafeArea()
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                bg.ignoresSafeArea(.container)
 
-            VStack(spacing: 0) {
-                navBar
+                VStack(spacing: 0) {
+                    navBar
 
-                // Build status (kollapsar om inaktiv)
-                if showBuildStatus {
-                    VStack(alignment: .leading, spacing: 8) {
-                        BuildStatusView(buildStatus: buildStatus, expanded: true)
-                        if let githubError {
-                            Text(githubError)
-                                .font(.system(size: 12))
-                                .foregroundColor(Color(hex: "FF3B30"))
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 8)
+                    // Build status (kollapsar om inaktiv)
+                    if showBuildStatus {
+                        VStack(alignment: .leading, spacing: 8) {
+                            BuildStatusView(buildStatus: buildStatus, expanded: true)
+                            if let githubError {
+                                Text(githubError)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(hex: "FF3B30"))
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 8)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
 
-                // Meddelandeflöde
-                if messages.isEmpty {
-                    emptyCodeState
-                } else {
-                    messageList
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                    if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                        selectedModel = model
+                    // Meddelandeflöde
+                    if messages.isEmpty {
+                        emptyCodeState
+                    } else {
+                        messageList
                     }
                 }
-                inputBar
+                .padding(.bottom, codeInputReserveHeight)
+
+                codeInputAccessory
+                    .padding(.bottom, codeInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
             }
-            .padding(.top, 4)
-            .padding(.bottom, inputFocused ? 2 : 8)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -99,7 +95,56 @@ struct CodeView: View {
         .onChange(of: github.selectedBranch) { _ in
             refreshBuildStatus()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            updateKeyboardHeight(notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            updateKeyboardHeight(notification, forceHidden: true)
+        }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
+    }
+
+    private var codeInputAccessory: some View {
+        VStack(spacing: 0) {
+            AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
+                    selectedModel = model
+                }
+            }
+            inputBar
+        }
+        .padding(.top, 4)
+        .padding(.bottom, inputFocused ? 2 : 8)
+    }
+
+    private var codeInputReserveHeight: CGFloat {
+        inputFocused ? 148 : 160
+    }
+
+    private func codeInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
+        guard keyboardHeight > 0 else { return 0 }
+        return max(0, keyboardHeight - safeAreaBottom) + 4
+    }
+
+    private func updateKeyboardHeight(_ notification: Notification, forceHidden: Bool = false) {
+        guard !forceHidden,
+              let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
+            withKeyboardAnimation(notification) { keyboardHeight = 0 }
+            return
+        }
+
+        let screenHeight = UIScreen.main.bounds.height
+        let visibleHeight = max(0, screenHeight - frame.minY)
+        withKeyboardAnimation(notification) {
+            keyboardHeight = visibleHeight
+        }
+    }
+
+    private func withKeyboardAnimation(_ notification: Notification, updates: @escaping () -> Void) {
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        withAnimation(.easeOut(duration: duration)) {
+            updates()
+        }
     }
 
     // MARK: - Nav Bar
@@ -171,7 +216,7 @@ struct CodeView: View {
 
             VStack(spacing: 8) {
                 codeSuggestion("Öppna senaste branch i GitHub repo")
-                codeSuggestion("Sammanfatta ändringar och föreslå nästa steg")
+                codeSuggestion("Sammanfatta och föreslå nästa steg")
                 codeSuggestion("Hitta buggar i SwiftUI-vyn")
             }
             .padding(.horizontal, 18)
