@@ -12,7 +12,7 @@ enum SystemPrompts {
         Gå direkt på saken utan rollnamn, utfyllnad eller upprepningar.
         Använd ren markdown när det hjälper: korta rubriker, listor, tabeller och kodblock.
         Var tydlig med antaganden och osäkerhet. Hitta inte på fakta, filinnehåll eller externa resultat.
-        Om du behöver resonera internt får du använda <think>...</think>; allt användaren ser efteråt ska vara färdigt, kort och användbart.
+        Om du använder <think>...</think>, skriv bara korta statussteg där, inte privat kedjeresonemang; allt efteråt ska vara färdigt, kort och användbart.
         """
 
     // MARK: - Chat (standard)

@@ -29,51 +29,39 @@ class NewsGenerationService: ObservableObject {
         lastError = nil
         
         do {
-            let tavilyResults = try await TavilyService.shared.searchForNews(
+            let tavilyResponse = try await TavilyService.shared.searchNewsResponse(
                 query: category,
                 category: category
             )
+            let tavilyResults = tavilyResponse.results
+                .filter { !$0.bestContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .uniquedByURL()
             
             var newArticles: [NewsArticle] = []
             
-            for result in tavilyResults.prefix(4) {
-                let prompt = """
-                Du är Ikarus nyhetsredaktör. Skriv en egen svensk artikel baserad på källmaterialet nedan.
-                Kopiera inte källtexten. Sammanfatta, förklara och formulera själv.
-
-                Outputformat, exakt:
-                TITEL: <kort svensk rubrik>
-                INGRESS: <2-3 korta meningar>
-                ARTIKEL:
-                What: <vad har hänt>
-                Context: <bakgrund och sammanhang>
-                Why: <varför det spelar roll>
-                Impact: <konsekvenser för läsaren/marknaden/samhället>
-                Next: <vad som händer härnäst>
-                
-                Kategori: \(category)
-                Källtitel: \(result.title)
-                Publicerad: \(result.publishedDate ?? "okänt")
-                Källa: \(result.url)
-                Källmaterial:
-                \(String(result.bestContent.prefix(4_000)))
-                
-                Svara bara med formatet ovan.
-                """
-                
+            for (index, result) in tavilyResults.prefix(5).enumerated() {
+                let prompt = articlePrompt(for: result, category: category)
                 let generated = await generateArticleText(prompt: prompt, modelId: discoveryModelId)
                 let parsed = parseGeneratedArticle(generated, fallbackTitle: result.title, fallbackIngress: result.content)
+                let fallback = fallbackArticle(for: result, category: category)
+                let finalTitle = cleanedTitle(parsed.title.isEmpty ? fallback.title : parsed.title)
+                let finalIngress = compactIngress(parsed.ingress.isEmpty ? fallback.ingress : parsed.ingress)
+                let finalContent = normalizedArticleContent(parsed.content.isEmpty ? fallback.content : parsed.content, fallback: fallback.content)
                 
                 let article = NewsArticle(
-                    title: parsed.title,
-                    ingress: parsed.ingress,
-                    content: parsed.content,
-                    imageUrl: result.bestImageURL ?? "",
+                    title: finalTitle,
+                    ingress: finalIngress,
+                    content: finalContent,
+                    imageUrl: bestImageURL(for: result, responseImages: tavilyResponse.images, index: index),
                     timestamp: date(from: result.publishedDate) ?? Date(),
                     category: category,
                     sources: [NewsArticle.NewsSource(name: result.title, url: result.url)]
                 )
                 newArticles.append(article)
+            }
+
+            if newArticles.isEmpty {
+                lastError = "Tavily hittade inga användbara nyheter för \(category)."
             }
             
             categoryCache[cacheKey] = (Date(), newArticles)
@@ -84,6 +72,39 @@ class NewsGenerationService: ObservableObject {
         }
         
         isGenerating = false
+    }
+
+    private func articlePrompt(for result: TavilyResult, category: String) -> String {
+        """
+        Du är Ikarus nyhetsredaktör. Skriv en egen svensk artikel baserad på källmaterialet nedan.
+
+        Redaktionell stil enligt Ikarus:
+        - Skriv som en snabb, klar reporter, inte som en sammanfattningsbot.
+        - Kopiera inte källtext. Formulera om, förklara och sätt nyheten i sammanhang.
+        - Håll rubriken kort och konkret.
+        - Ingressen ska vara max 2 meningar och fungera på ett nyhetskort.
+        - Artikeln ska vara skannbar, saklig och premium: korta stycken, tydlig struktur, inga emojis.
+        - Om fakta saknas: säg inte mer än källmaterialet stödjer.
+
+        Outputformat, exakt:
+        RUBRIK: <kort svensk rubrik>
+        INGRESS: <max 2 korta meningar>
+        ARTIKEL:
+        Vad hände: <1-2 meningar>
+        Kontext: <bakgrund och sammanhang>
+        Varför viktigt: <varför det spelar roll>
+        Konsekvens: <vad det kan betyda för läsare/marknad/samhälle>
+        Nästa steg: <vad som kan hända härnäst>
+
+        Kategori: \(category)
+        Källtitel: \(result.title)
+        Publicerad: \(result.publishedDate ?? "okänt")
+        Källa: \(result.url)
+        Källmaterial:
+        \(String(result.bestContent.prefix(3_500)))
+
+        Svara bara med formatet ovan.
+        """
     }
 
     private func generateArticleText(prompt: String, modelId: String) async -> String {
@@ -129,7 +150,7 @@ class NewsGenerationService: ObservableObject {
 
     private func parseGeneratedArticle(_ text: String, fallbackTitle: String, fallbackIngress: String) -> (title: String, ingress: String, content: String) {
         let cleaned = LocalResponseSanitizer.clean(text)
-        let title = value(after: "TITEL:", in: cleaned) ?? fallbackTitle
+        let title = value(afterAnyOf: ["RUBRIK:", "TITEL:", "TITLE:"], in: cleaned) ?? fallbackTitle
         let ingress = value(after: "INGRESS:", in: cleaned) ?? String(fallbackIngress.prefix(220))
 
         let content: String
@@ -142,12 +163,95 @@ class NewsGenerationService: ObservableObject {
         return (title, ingress, content.isEmpty ? fallbackIngress : content)
     }
 
+    private func fallbackArticle(for result: TavilyResult, category: String) -> (title: String, ingress: String, content: String) {
+        let sourceText = result.bestContent
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "  ", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = sourceText.isEmpty ? result.content : sourceText
+        let ingress = compactIngress(summary)
+        let published = result.publishedDate ?? "okänt datum"
+        let content = """
+        Vad hände: \(String(summary.prefix(320)))
+
+        Kontext: Nyheten kommer från \(result.title) och publicerades \(published). Ikarus har hämtat källan via Tavily och formulerar texten som en egen svensk artikel.
+
+        Varför viktigt: Händelsen hör till \(category) och kan påverka hur läsare följer utvecklingen de närmaste dagarna.
+
+        Konsekvens: Följderna beror på hur aktörer, marknad eller publik reagerar när mer information blir tillgänglig.
+
+        Nästa steg: Läs källan och följ uppdateringar när fler detaljer bekräftas.
+        """
+        return (cleanedTitle(result.title), ingress, content)
+    }
+
     private func value(after marker: String, in text: String) -> String? {
         guard let range = text.range(of: marker, options: .caseInsensitive) else { return nil }
         let rest = text[range.upperBound...]
         let line = rest.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
         let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+
+    private func value(afterAnyOf markers: [String], in text: String) -> String? {
+        for marker in markers {
+            if let value = value(after: marker, in: text) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private func cleanedTitle(_ title: String) -> String {
+        title
+            .replacingOccurrences(of: "RUBRIK:", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "TITEL:", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func compactIngress(_ ingress: String) -> String {
+        let cleaned = LocalResponseSanitizer.clean(ingress)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count > 230 else { return cleaned }
+        let end = cleaned.index(cleaned.startIndex, offsetBy: 230)
+        return String(cleaned[..<end]).trimmingCharacters(in: .whitespacesAndNewlines) + "..."
+    }
+
+    private func normalizedArticleContent(_ content: String, fallback: String) -> String {
+        let cleaned = LocalResponseSanitizer.clean(content)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return fallback }
+
+        let replacements = [
+            "What:": "Vad hände:",
+            "Context:": "Kontext:",
+            "Why:": "Varför viktigt:",
+            "Impact:": "Konsekvens:",
+            "Next:": "Nästa steg:"
+        ]
+        return replacements.reduce(cleaned) { partial, pair in
+            partial.replacingOccurrences(of: pair.key, with: pair.value, options: .caseInsensitive)
+        }
+    }
+
+    private func bestImageURL(for result: TavilyResult, responseImages: [TavilyImage]?, index: Int) -> String {
+        if let image = result.bestImageURL, isUsableImageURL(image) {
+            return image
+        }
+        let fallbackImages = responseImages ?? []
+        if fallbackImages.indices.contains(index), isUsableImageURL(fallbackImages[index].url) {
+            return fallbackImages[index].url
+        }
+        return fallbackImages.first(where: { isUsableImageURL($0.url) })?.url ?? ""
+    }
+
+    private func isUsableImageURL(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme) else { return false }
+        let lower = value.lowercased()
+        return !lower.contains("favicon") && !lower.hasSuffix(".svg")
     }
 
     private func date(from value: String?) -> Date? {
@@ -170,6 +274,20 @@ private extension Array where Element == NewsArticle {
             guard !seen.contains(key) else { continue }
             seen.insert(key)
             output.append(article)
+        }
+        return output
+    }
+}
+
+private extension Array where Element == TavilyResult {
+    func uniquedByURL() -> [TavilyResult] {
+        var seen = Set<String>()
+        var output: [TavilyResult] = []
+        for result in self {
+            let key = result.url.lowercased()
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            output.append(result)
         }
         return output
     }

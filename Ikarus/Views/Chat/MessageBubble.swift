@@ -127,10 +127,15 @@ struct MessageBubble: View {
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundColor(textPrimary)
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .background(Color(hex: "F2F1EE"))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.black.opacity(0.06), lineWidth: 1)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -147,6 +152,7 @@ struct MessageBubble: View {
         case task(String, Bool, Int)
         case ordered(String, String)
         case quote(String)
+        case table([String], [[String]])
         case divider
         case paragraph(String)
     }
@@ -235,7 +241,11 @@ struct MessageBubble: View {
             paragraph.removeAll()
         }
 
-        for rawLine in text.components(separatedBy: "\n") {
+        let lines = text.components(separatedBy: "\n")
+        var index = 0
+
+        while index < lines.count {
+            let rawLine = lines[index]
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty {
                 flushParagraph()
@@ -245,6 +255,12 @@ struct MessageBubble: View {
             } else if line.hasPrefix("> ") {
                 flushParagraph()
                 blocks.append(.quote(String(line.dropFirst(2))))
+            } else if isMarkdownTableStart(lines: lines, index: index) {
+                flushParagraph()
+                let table = parseTable(lines: lines, startIndex: index)
+                blocks.append(.table(table.headers, table.rows))
+                index = table.nextIndex
+                continue
             } else if rawLine.hasPrefix("  - [ ] ") || rawLine.hasPrefix("  * [ ] ") {
                 flushParagraph()
                 blocks.append(.task(String(rawLine.dropFirst(8)), false, 1))
@@ -282,6 +298,7 @@ struct MessageBubble: View {
             } else {
                 paragraph.append(rawLine)
             }
+            index += 1
         }
 
         flushParagraph()
@@ -293,9 +310,10 @@ struct MessageBubble: View {
         switch block {
         case .heading(let text, let level):
             Text(markdownText(text))
-                .font(.system(size: level == 2 ? 17 : 16, weight: level == 2 ? .bold : .semibold))
+                .font(.system(size: headingSize(level), weight: level <= 2 ? .bold : .semibold))
                 .foregroundColor(textPrimary)
-                .padding(.top, level == 2 ? 12 : 6)
+                .padding(.top, level <= 2 ? 12 : 7)
+                .padding(.bottom, 1)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .bullet(let text, let level):
@@ -355,6 +373,8 @@ struct MessageBubble: View {
             }
             .padding(.vertical, 4)
             .padding(.leading, 2)
+        case .table(let headers, let rows):
+            tableView(headers: headers, rows: rows)
         case .divider:
             Rectangle()
                 .fill(Color.black.opacity(0.08))
@@ -367,6 +387,90 @@ struct MessageBubble: View {
                 .lineSpacing(8)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func headingSize(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: return 20
+        case 2: return 18
+        default: return 16
+        }
+    }
+
+    private func isMarkdownTableStart(lines: [String], index: Int) -> Bool {
+        guard index + 1 < lines.count else { return false }
+        return isTableLine(lines[index]) && isSeparatorLine(lines[index + 1])
+    }
+
+    private func isTableLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.contains("|") && trimmed.split(separator: "|", omittingEmptySubsequences: false).count >= 2
+    }
+
+    private func isSeparatorLine(_ line: String) -> Bool {
+        let cells = tableCells(line)
+        guard !cells.isEmpty else { return false }
+        return cells.allSatisfy { cell in
+            let trimmed = cell.trimmingCharacters(in: .whitespaces)
+            return !trimmed.isEmpty && trimmed.allSatisfy { $0 == "-" || $0 == ":" }
+        }
+    }
+
+    private func parseTable(lines: [String], startIndex: Int) -> (headers: [String], rows: [[String]], nextIndex: Int) {
+        let headers = tableCells(lines[startIndex])
+        var rows: [[String]] = []
+        var index = startIndex + 2
+        while index < lines.count, isTableLine(lines[index]) {
+            let row = tableCells(lines[index])
+            if !row.isEmpty {
+                rows.append(row)
+            }
+            index += 1
+        }
+        return (headers, rows, index)
+    }
+
+    private func tableCells(_ line: String) -> [String] {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") { trimmed.removeLast() }
+        return trimmed
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+    }
+
+    private func tableView(headers: [String], rows: [[String]]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                tableRow(headers, isHeader: true)
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    tableRow(row, isHeader: false)
+                        .background(index.isMultiple(of: 2) ? Color.white.opacity(0.55) : Color.clear)
+                }
+            }
+            .background(Color(hex: "F7F6F3"))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.black.opacity(0.07), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func tableRow(_ cells: [String], isHeader: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                Text(markdownText(cell))
+                    .font(.system(size: 13, weight: isHeader ? .semibold : .regular))
+                    .foregroundColor(textPrimary)
+                    .lineLimit(3)
+                    .frame(width: 132, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(isHeader ? Color(hex: "EDEBE6") : Color.clear)
+            }
         }
     }
 

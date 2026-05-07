@@ -13,6 +13,7 @@ struct CodeView: View {
     @State private var selectedModel: AIModel = AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
     @State private var inputText: String = ""
     @State private var messages: [Message] = []
+    @State private var currentThread: ConversationThread?
     @State private var isStreaming: Bool = false
     @State private var showGitHubSetup: Bool = false
     @State private var showModelSelector: Bool = false
@@ -26,6 +27,11 @@ struct CodeView: View {
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted   = Color(hex: "8E8E93")
     private let textFaint   = Color(hex: "BCBCBE")
+
+    init(existingThread: ConversationThread? = nil) {
+        _messages = State(initialValue: existingThread?.messages ?? [])
+        _currentThread = State(initialValue: existingThread)
+    }
 
     var body: some View {
         ZStack {
@@ -397,21 +403,19 @@ struct CodeView: View {
         isStreaming = true
 
         Task {
+            var assistantMessageId: String?
             let agentType = agentType(for: selectedAgent, prompt: prompt)
             routedAgent = agentType
             agentRouter.setAgent(agentType)
-            let codeContext = await buildCodeContext(for: agentType)
             let aiMsg = Message(
                 id: UUID().uuidString,
                 role: .assistant,
                 content: "",
                 timestamp: Date(),
-                thinkingSteps: selectedAgent == .auto ? [
-                    Message.ThinkingStep(title: "AUTO valde \(agentType.displayName) utifrån frågan", isComplete: true),
-                    Message.ThinkingStep(title: github.currentRepo == nil ? "Ingen GitHub-repo vald" : "Läser kontext från \(github.currentRepo?.fullName ?? "")", isComplete: true)
-                ] : nil,
+                thinkingSteps: startingAgentSteps(agent: agentType),
                 modelUsed: selectedModel.id
             )
+            assistantMessageId = aiMsg.id
             messages.append(aiMsg)
             guard let index = messages.firstIndex(where: { $0.id == aiMsg.id }) else {
                 isStreaming = false
@@ -419,6 +423,8 @@ struct CodeView: View {
             }
 
             do {
+                let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
+                messages[index].thinkingSteps = initialAgentSteps(agent: agentType, context: codeContext)
                 if selectedModel.isLocal {
                     messages[index].isStreaming = true
                     let result = await LocalModelService.shared.streamResponseWithThinking(
@@ -440,32 +446,54 @@ struct CodeView: View {
                     requestMessages.append(contentsOf: recentCodeMessages(excludingLastAssistant: true, excludingLatestUser: true))
                     requestMessages.append(OpenRouterMessage(role: "user", content: prompt))
                     var streamedThinking = ""
+                    var streamedContent = ""
+                    var pendingContent = ""
+                    var lastContentFlush = Date.distantPast
+                    var lastThinkingFlush = Date.distantPast
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
                         model: selectedModel.openRouterSlug,
                         thinking: selectedModel.supportsThinking,
                         onChunk: { chunk in
-                            messages[index].content += chunk
+                            pendingContent += chunk
+                            let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
+                            guard shouldFlush else { return }
+                            streamedContent += pendingContent
+                            pendingContent = ""
+                            lastContentFlush = Date()
+                            messages[index].content = streamedContent
                             messages[index].isStreaming = true
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
+                            let shouldFlush = Date().timeIntervalSince(lastThinkingFlush) > 0.12 || chunk.contains("\n")
+                            guard shouldFlush else { return }
+                            lastThinkingFlush = Date()
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: steps)
                         },
                         onComplete: { _ in }
                     )
+                    if !pendingContent.isEmpty {
+                        streamedContent += pendingContent
+                        messages[index].content = streamedContent
+                    }
                     let parsed = LocalResponseSanitizer.parse(messages[index].content)
                     messages[index].content = parsed.content
                     if !parsed.thinkingSteps.isEmpty {
                         messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: parsed.thinkingSteps)
                     }
                 }
+                messages[index].thinkingSteps = completeThinking(messages[index].thinkingSteps)
                 messages[index].isStreaming = false
                 messages[index].timestamp = Date()
+                saveCurrentCodeThread(userPrompt: prompt)
             } catch {
-                messages[index].content = "Jag kunde inte köra kodagenten just nu.\n\n`\(error.localizedDescription)`"
-                messages[index].isStreaming = false
+                let targetIndex = assistantMessageId.flatMap { id in messages.firstIndex(where: { $0.id == id }) } ?? index
+                messages[targetIndex].content = "Jag kunde inte köra kodagenten just nu.\n\n`\(error.localizedDescription)`"
+                messages[targetIndex].thinkingSteps = completeThinking(messages[targetIndex].thinkingSteps)
+                messages[targetIndex].isStreaming = false
+                saveCurrentCodeThread(userPrompt: prompt)
             }
             isStreaming = false
         }
@@ -486,11 +514,21 @@ struct CodeView: View {
         """
         \(SystemPrompts.forAgent(agent))
 
+        Användarpreferenser:
+        - Yrke/roll: \(storage.settings.profession.isEmpty ? "Ej angivet" : storage.settings.profession)
+        - Svarsformat: \(storage.settings.answerFormat.promptLabel)
+        - Svarslängd: \(storage.settings.answerLength.promptLabel)
+        - Standardspråk: \(storage.settings.language == "en" ? "engelska" : "svenska")
+        \(storage.settings.customInstructions.isEmpty ? "" : "- Anpassade instruktioner: \(storage.settings.customInstructions)")
+
         IDE-arbetsflöde:
-        - Behandla detta som ett aktivt kodprojekt och agera som en smart IDE/agent.
+        - Behandla detta som ett aktivt kodprojekt och agera som en senior autonom IDE/agent.
         - Läs repo-, branch-, build- och filkontexten nedan innan du svarar.
-        - Svara med minsta användbara nästa steg: fix, diagnos, plan eller exakt kod.
-        - Om du föreslår ändringar: ange filväg, exakt ändring, risk, och verifieringskommando/test.
+        - Arbeta i loop: 1) förstå målet, 2) identifiera relevanta filer, 3) hitta rotorsak/designbeslut, 4) ge minsta säkra ändring, 5) verifiera.
+        - Svara med minsta användbara nästa steg: fix, diagnos, plan eller exakt kod. Undvik långa generella resonemang.
+        - Om du föreslår ändringar: ange exakt filväg, vad som ändras, varför, risk, och verifieringskommando/test.
+        - När kontexten innehåller filutdrag måste du använda dem före generella råd.
+        - Om du saknar en viktig fil: namnge exakt vilken fil och varför den behövs.
         - För buggar/prestanda: prioritera rotorsak och konkret åtgärd över långa förklaringar.
         - Om GitHub saknar repo/token/data: säg det kort och ge nästa konkreta steg i UI:t.
         - Svara på svenska om användaren inte ber om annat språk.
@@ -531,7 +569,7 @@ struct CodeView: View {
             .map { OpenRouterMessage(role: $0.role.rawValue, content: $0.content) }
     }
 
-    private func buildCodeContext(for agent: AgentType) async -> String {
+    private func buildCodeContext(for agent: AgentType, prompt: String) async -> String {
         guard let repo = github.currentRepo else {
             return "GitHub: Inget repo valt i Ikarus Code."
         }
@@ -546,9 +584,19 @@ struct CodeView: View {
 
         do {
             let files = try await github.listRepoFiles(ownerRepo: repo.fullName, branch: branch)
-            let relevant = relevantFiles(from: files)
+            let relevant = relevantFiles(from: files, prompt: prompt, agent: agent)
             if !relevant.isEmpty {
-                sections.append("Relevanta filer:\n\(relevant.map { "- \($0)" }.joined(separator: "\n"))")
+                sections.append("Mest relevanta filer:\n\(relevant.prefix(30).map { "- \($0)" }.joined(separator: "\n"))")
+            }
+
+            let snippets = await fileSnippets(ownerRepo: repo.fullName, branch: branch, files: Array(relevant.prefix(5)))
+            if !snippets.isEmpty {
+                sections.append("Filutdrag för analys:\n\(snippets.joined(separator: "\n\n"))")
+            }
+
+            let commits = try? await github.listRecentCommits(ownerRepo: repo.fullName, branch: branch, limit: 5)
+            if let commits, !commits.isEmpty {
+                sections.append("Senaste commits:\n\(commits.map { "- \($0.sha) \($0.message) (\($0.author))" }.joined(separator: "\n"))")
             }
         } catch {
             githubError = error.localizedDescription
@@ -558,14 +606,115 @@ struct CodeView: View {
         return sections.joined(separator: "\n")
     }
 
-    private func relevantFiles(from files: [String]) -> [String] {
+    private func relevantFiles(from files: [String], prompt: String, agent: AgentType) -> [String] {
         let preferredExtensions = ["swift", "md", "json", "yml", "yaml", "xcodeproj", "pbxproj"]
-        let filtered = files
+        let promptTerms = Set(prompt
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 })
+        let mentioned = mentionedFileHints(in: prompt)
+
+        return files
             .filter { path in
                 let ext = (path as NSString).pathExtension.lowercased()
                 return preferredExtensions.contains(ext) || path.localizedCaseInsensitiveContains("Package.swift")
             }
-        return Array(filtered.prefix(40))
+            .map { path -> (String, Int) in
+                let lower = path.lowercased()
+                let fileName = (path as NSString).lastPathComponent.lowercased()
+                var score = 0
+
+                if mentioned.contains(where: { lower.contains($0) }) { score += 90 }
+                if promptTerms.contains(where: { lower.contains($0) || fileName.contains($0) }) { score += 28 }
+                if lower.hasSuffix(".swift") { score += 12 }
+                if lower.contains("/views/") || lower.contains("view.swift") { score += prompt.localizedCaseInsensitiveContains("ui") || prompt.localizedCaseInsensitiveContains("vy") ? 18 : 4 }
+                if lower.contains("/services/") || lower.contains("service.swift") { score += 10 }
+                if lower.contains("/models/") { score += 7 }
+                if lower.contains("test") { score += agent == .debug ? 9 : 2 }
+                if lower.contains("package.swift") || lower.contains(".xcodeproj") || lower.contains("project.pbxproj") { score += agent == .debug ? 14 : 5 }
+                if lower.contains("readme") || lower.contains("architecture") { score += agent == .architect ? 14 : 3 }
+                score -= max(0, path.count - 80) / 20
+                return (path, score)
+            }
+            .sorted { lhs, rhs in
+                if lhs.1 == rhs.1 { return lhs.0 < rhs.0 }
+                return lhs.1 > rhs.1
+            }
+            .map(\.0)
+            .prefix(50)
+            .map { $0 }
+    }
+
+    private func mentionedFileHints(in prompt: String) -> [String] {
+        let pattern = #"[\w\-/]+(?:\.swift|\.md|\.json|\.yml|\.yaml|\.pbxproj|Package\.swift)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        let range = NSRange(prompt.startIndex..<prompt.endIndex, in: prompt)
+        return regex.matches(in: prompt, range: range).compactMap { match in
+            guard let swiftRange = Range(match.range, in: prompt) else { return nil }
+            return String(prompt[swiftRange]).lowercased()
+        }
+    }
+
+    private func fileSnippets(ownerRepo: String, branch: String, files: [String]) async -> [String] {
+        var snippets: [String] = []
+        for path in files {
+            guard snippets.count < 5 else { break }
+            do {
+                let content = try await github.getRepoFileContent(ownerRepo: ownerRepo, path: path, branch: branch)
+                let trimmed = compactSnippet(content)
+                guard !trimmed.isEmpty else { continue }
+                snippets.append("""
+                ```\(languageHint(for: path)) \(path)
+                \(trimmed)
+                ```
+                """)
+            } catch {
+                snippets.append("Kunde inte läsa \(path): \(error.localizedDescription)")
+            }
+        }
+        return snippets
+    }
+
+    private func compactSnippet(_ content: String) -> String {
+        let lines = content
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+        let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let selected = nonEmpty.prefix(90)
+        let snippet = selected.joined(separator: "\n")
+        return String(snippet.prefix(8_000))
+    }
+
+    private func languageHint(for path: String) -> String {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "swift": return "swift"
+        case "json": return "json"
+        case "yml", "yaml": return "yaml"
+        case "md": return "markdown"
+        default: return "text"
+        }
+    }
+
+    private func initialAgentSteps(agent: AgentType, context: String) -> [Message.ThinkingStep] {
+        var steps = [
+            Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
+            Message.ThinkingStep(title: github.currentRepo == nil ? "Ingen GitHub-repo vald" : "Läste repo, branch och buildstatus", isComplete: true)
+        ]
+        if context.contains("Filutdrag för analys") {
+            steps.append(Message.ThinkingStep(title: "Hämtade relevanta filutdrag", isComplete: true))
+        }
+        if context.contains("Senaste commits") {
+            steps.append(Message.ThinkingStep(title: "Tog med senaste commits", isComplete: true))
+        }
+        steps.append(Message.ThinkingStep(title: "Förbereder fix, risk och verifiering", isComplete: false, isAnimating: true))
+        return steps
+    }
+
+    private func startingAgentSteps(agent: AgentType) -> [Message.ThinkingStep] {
+        [
+            Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
+            Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
+        ]
     }
 
     private func mergedThinking(existing: [Message.ThinkingStep]?, generated: [Message.ThinkingStep]) -> [Message.ThinkingStep]? {
@@ -579,10 +728,48 @@ struct CodeView: View {
         return merged.isEmpty ? nil : Array(merged.prefix(10))
     }
 
+    private func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
+        guard let steps, !steps.isEmpty else { return steps }
+        return steps.map { step in
+            Message.ThinkingStep(id: step.id, title: step.title, isComplete: true, isAnimating: false)
+        }
+    }
+
     private func refreshBuildStatus() {
         Task {
             buildStatus = await github.getBuildStatus()
             githubError = nil
+        }
+    }
+
+    private func saveCurrentCodeThread(userPrompt: String) {
+        guard !storage.settings.incognitoMode else { return }
+        let preview = messages.last(where: { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? userPrompt
+        let repo = github.currentRepo
+        if currentThread == nil {
+            let thread = ConversationThread(
+                title: String(userPrompt.prefix(56)),
+                preview: String(preview.prefix(140)),
+                timestamp: Date(),
+                messages: messages,
+                isCodeThread: true,
+                repoName: repo?.fullName,
+                branchName: github.selectedBranch ?? repo?.selectedBranch ?? repo?.defaultBranch,
+                isPushed: repo != nil
+            )
+            currentThread = thread
+            storage.addThread(thread)
+        } else {
+            currentThread?.preview = String(preview.prefix(140))
+            currentThread?.timestamp = Date()
+            currentThread?.messages = messages
+            currentThread?.isCodeThread = true
+            currentThread?.repoName = repo?.fullName
+            currentThread?.branchName = github.selectedBranch ?? repo?.selectedBranch ?? repo?.defaultBranch
+            currentThread?.isPushed = repo != nil
+            if let currentThread {
+                storage.updateThread(currentThread)
+            }
         }
     }
 

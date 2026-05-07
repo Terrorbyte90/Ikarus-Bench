@@ -29,7 +29,7 @@ class TavilyService: ObservableObject {
             "query": query,
             "max_results": maxResults,
             "topic": topic,
-            "search_depth": "advanced",
+            "search_depth": "basic",
             "include_answer": "basic",
             "include_raw_content": "markdown",
             "include_images": true,
@@ -51,13 +51,24 @@ class TavilyService: ObservableObject {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw TavilyError.requestFailed((response as? HTTPURLResponse)?.statusCode ?? -1, body)
         }
-        
+
         return try JSONDecoder().decode(TavilyResponse.self, from: data)
+    }
+
+    func searchNewsResponse(query: String, category: String) async throws -> TavilyResponse {
+        let fullQuery = newsQuery(query: query, category: category)
+        return try await search(query: fullQuery, maxResults: 10, topic: "news", days: 7)
     }
     
     func searchForNews(query: String, category: String) async throws -> [TavilyResult] {
-        let fullQuery = "\(categoryQuery(category)) \(query) senaste nyheterna Sverige internationellt"
-        return try await search(query: fullQuery, maxResults: 8, topic: "news", days: 7).results
+        try await searchNewsResponse(query: query, category: category).results
+    }
+
+    private func newsQuery(query: String, category: String) -> String {
+        let base = categoryQuery(category)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extra = trimmedQuery.localizedCaseInsensitiveCompare(category) == .orderedSame ? "" : " \(trimmedQuery)"
+        return "\(base)\(extra) senaste nyheterna idag Sverige internationellt trovärdiga källor"
     }
 
     private func categoryQuery(_ category: String) -> String {
@@ -122,6 +133,24 @@ struct TavilyResult: Codable {
 struct TavilyImage: Codable {
     let url: String
     let description: String?
+
+    init(url: String, description: String? = nil) {
+        self.url = url
+        self.description = description
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try? decoder.singleValueContainer()
+        if let stringURL = try? container?.decode(String.self) {
+            url = stringURL
+            description = nil
+            return
+        }
+
+        let keyed = try decoder.container(keyedBy: CodingKeys.self)
+        url = try keyed.decode(String.self, forKey: .url)
+        description = try keyed.decodeIfPresent(String.self, forKey: .description)
+    }
 }
 
 enum TavilyError: LocalizedError {

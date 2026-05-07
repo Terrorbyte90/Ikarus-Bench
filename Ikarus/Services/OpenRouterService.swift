@@ -4,8 +4,8 @@ import SwiftUI
 @MainActor
 class OpenRouterService: ObservableObject {
     static let shared = OpenRouterService()
-    
-    private let baseURL = "https://openrouter.ai/api/v1"
+
+    private nonisolated static let baseURL = "https://openrouter.ai/api/v1"
     private var apiKey: String {
         KeychainService.shared.get("IKARUS_OPENROUTER_KEY") ?? ""
     }
@@ -15,8 +15,8 @@ class OpenRouterService: ObservableObject {
     var isConfigured: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    
-    func chatCompletion(
+
+    nonisolated func chatCompletion(
         messages: [OpenRouterMessage],
         model: String,
         temperature: Double = 0.7,
@@ -32,7 +32,7 @@ class OpenRouterService: ObservableObject {
             stream: false
         )
         body["stream_options"] = nil
-        let request = try makeRequest(body: body)
+        let request = try await makeRequest(body: body)
         
         let (data, response) = try await URLSession.shared.data(for: request)
         try validateResponse(response, data: data)
@@ -40,15 +40,15 @@ class OpenRouterService: ObservableObject {
         return try JSONDecoder().decode(OpenRouterResponse.self, from: data)
     }
     
-    func streamChatCompletion(
+    nonisolated func streamChatCompletion(
         messages: [OpenRouterMessage],
         model: String,
         temperature: Double = 0.7,
         maxTokens: Int? = nil,
         thinking: Bool = false,
-        onChunk: @escaping (String) -> Void,
-        onThinkingChunk: ((String) -> Void)? = nil,
-        onComplete: @escaping (OpenRouterUsage?) -> Void
+        onChunk: @escaping @MainActor (String) -> Void,
+        onThinkingChunk: (@MainActor (String) -> Void)? = nil,
+        onComplete: @escaping @MainActor (OpenRouterUsage?) -> Void
     ) async throws {
         let body = requestBody(
             messages: messages,
@@ -58,7 +58,7 @@ class OpenRouterService: ObservableObject {
             thinking: thinking,
             stream: true
         )
-        let request = try makeRequest(body: body)
+        let request = try await makeRequest(body: body)
         
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
@@ -70,7 +70,7 @@ class OpenRouterService: ObservableObject {
             if line.hasPrefix("data: ") {
                 let jsonStr = String(line.dropFirst(6))
                 if jsonStr == "[DONE]" {
-                    onComplete(latestUsage)
+                    await onComplete(latestUsage)
                     return
                 }
                 if let data = jsonStr.data(using: .utf8),
@@ -82,24 +82,24 @@ class OpenRouterService: ObservableObject {
                         latestUsage = usage
                     }
                     if let thinking = chunk.choices.first?.delta.thinkingText, !thinking.isEmpty {
-                        onThinkingChunk?(thinking)
+                        await onThinkingChunk?(thinking)
                     }
                     if let content = chunk.choices.first?.delta.content {
-                        onChunk(content)
+                        await onChunk(content)
                     }
                 }
             }
         }
-        onComplete(latestUsage)
+        await onComplete(latestUsage)
     }
-    
-    func calculateCost(usage: OpenRouterUsage, model: AIModel) -> Double {
+
+    nonisolated func calculateCost(usage: OpenRouterUsage, model: AIModel) -> Double {
         let inputCost = Double(usage.promptTokens) / 1_000_000.0 * model.inputPricePerMillion
         let outputCost = Double(usage.completionTokens) / 1_000_000.0 * model.outputPricePerMillion
         return inputCost + outputCost
     }
 
-    private func requestBody(
+    private nonisolated func requestBody(
         messages: [OpenRouterMessage],
         model: String,
         temperature: Double,
@@ -114,10 +114,11 @@ class OpenRouterService: ObservableObject {
             "stream": stream
         ]
         if let maxTokens {
-            body["max_completion_tokens"] = maxTokens
+            body["max_tokens"] = maxTokens
         }
         if thinking {
             body["reasoning"] = ["enabled": true]
+            body["include_reasoning"] = true
         }
         if stream {
             body["stream_options"] = ["include_usage": true]
@@ -125,12 +126,13 @@ class OpenRouterService: ObservableObject {
         return body
     }
 
-    private func makeRequest(body: [String: Any]) throws -> URLRequest {
-        guard isConfigured else { throw OpenRouterError.missingAPIKey }
-        let url = URL(string: "\(baseURL)/chat/completions")!
+    private nonisolated func makeRequest(body: [String: Any]) async throws -> URLRequest {
+        let key = await MainActor.run { apiKey }
+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OpenRouterError.missingAPIKey }
+        let url = URL(string: "\(Self.baseURL)/chat/completions")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("https://ikarus.app", forHTTPHeaderField: "HTTP-Referer")
         request.setValue("Ikarus", forHTTPHeaderField: "X-Title")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -138,7 +140,7 @@ class OpenRouterService: ObservableObject {
         return request
     }
 
-    private func validateResponse(_ response: URLResponse, data: Data) throws {
+    private nonisolated func validateResponse(_ response: URLResponse, data: Data) throws {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw OpenRouterError.invalidResponse
         }

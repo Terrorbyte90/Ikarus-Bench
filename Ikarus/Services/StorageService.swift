@@ -90,6 +90,14 @@ class StorageService: ObservableObject {
         }
     }
 
+    func renameThread(_ thread: ConversationThread, title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let index = threads.firstIndex(where: { $0.id == thread.id }) else { return }
+        threads[index].title = cleaned
+        threads[index].timestamp = Date()
+        saveThreads()
+    }
+
     func deleteThread(_ thread: ConversationThread) {
         threads.removeAll { $0.id == thread.id }
         saveThreads()

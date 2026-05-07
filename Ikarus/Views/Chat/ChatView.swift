@@ -7,6 +7,7 @@ struct ChatView: View {
 
     @State private var messages: [Message]
     @State private var currentThread: ConversationThread?
+    @State private var currentCodeThread: ConversationThread?
     @State private var selectedModel: AIModel = AIModel.defaultModel
     @State private var showModelSelector = false
     @State private var showVoiceMode = false
@@ -35,15 +36,26 @@ struct ChatView: View {
                     onBack: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat } },
                     onSettings: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .settings } },
                     onNewThread: {
-                        currentThread = nil
-                        messages = []
+                        if selectedMode == .code {
+                            currentCodeThread = nil
+                        } else {
+                            currentThread = nil
+                            messages = []
+                        }
                         withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat }
                     },
                     onSelectThread: { thread in
-                        currentThread = thread
-                        messages = thread.messages
+                        if thread.isCodeThread {
+                            currentCodeThread = thread
+                            selectedMode = .code
+                        } else {
+                            currentThread = thread
+                            messages = thread.messages
+                            selectedMode = .chat
+                        }
                         withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat }
-                    }
+                    },
+                    showsCodeThreads: selectedMode == .code
                 )
                 .transition(.move(edge: .leading).combined(with: .opacity))
             case .settings:
@@ -81,7 +93,8 @@ struct ChatView: View {
                 header
 
                 if selectedMode == .code {
-                    CodeView()
+                    CodeView(existingThread: currentCodeThread)
+                        .id(currentCodeThread?.id ?? "new-code-thread")
                 } else {
                     ZStack(alignment: .bottom) {
                         if messages.isEmpty {
@@ -300,10 +313,15 @@ struct ChatView: View {
         let model = selectedModel
 
         Task {
+            var assistantMessageId: String?
             do {
                 let customInstructions = storageService.settings.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                let systemPrompt = SystemPrompts.chat(customInstructions: customInstructions.isEmpty ? nil : customInstructions)
+                let systemPrompt = SystemPrompts.chat(
+                    customInstructions: chatPreferencePrompt(customInstructions),
+                    profession: storageService.settings.profession
+                )
                 let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
+                assistantMessageId = assistantMessage.id
                 messages.append(assistantMessage)
 
                 guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessage.id }) else {
@@ -336,21 +354,38 @@ struct ChatView: View {
                     messages[messageIndex].isStreaming = false
                 } else {
                     var streamedThinking = ""
+                    var streamedContent = ""
+                    var pendingContent = ""
+                    var lastContentFlush = Date.distantPast
+                    var lastThinkingFlush = Date.distantPast
                     try await openRouterService.streamChatCompletion(
                         messages: orMessages,
                         model: model.openRouterSlug,
                         thinking: model.supportsThinking,
                         onChunk: { chunk in
-                            messages[messageIndex].content += chunk
+                            pendingContent += chunk
+                            let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
+                            guard shouldFlush else { return }
+                            streamedContent += pendingContent
+                            pendingContent = ""
+                            lastContentFlush = Date()
+                            messages[messageIndex].content = streamedContent
                             messages[messageIndex].isStreaming = true
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
+                            let shouldFlush = Date().timeIntervalSince(lastThinkingFlush) > 0.12 || chunk.contains("\n")
+                            guard shouldFlush else { return }
+                            lastThinkingFlush = Date()
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             messages[messageIndex].thinkingSteps = steps.isEmpty ? nil : steps
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
+                    if !pendingContent.isEmpty {
+                        streamedContent += pendingContent
+                        messages[messageIndex].content = streamedContent
+                    }
                     let parsed = LocalResponseSanitizer.parse(messages[messageIndex].content)
                     messages[messageIndex].content = parsed.content
                     if !parsed.thinkingSteps.isEmpty {
@@ -365,15 +400,23 @@ struct ChatView: View {
                     costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
                 }
 
-                if currentThread == nil {
-                    currentThread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
-                    storageService.addThread(currentThread!)
-                } else {
-                    currentThread?.messages = messages
-                    storageService.updateThread(currentThread!)
+                if !storageService.settings.incognitoMode {
+                    if currentThread == nil {
+                        currentThread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
+                        storageService.addThread(currentThread!)
+                    } else {
+                        currentThread?.messages = messages
+                        storageService.updateThread(currentThread!)
+                    }
                 }
             } catch {
-                messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                if let assistantMessageId, let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
+                    messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
+                    messages[index].isStreaming = false
+                    messages[index].timestamp = Date()
+                } else {
+                    messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                }
             }
             isGenerating = false
         }
@@ -385,10 +428,32 @@ struct ChatView: View {
         return "\(prompt)\n\nBilagor:\n\(names)"
     }
 
+    private func chatPreferencePrompt(_ customInstructions: String) -> String? {
+        var parts: [String] = []
+        if !customInstructions.isEmpty {
+            parts.append(customInstructions)
+        }
+        parts.append("Svarsformat: \(storageService.settings.answerFormat.promptLabel).")
+        parts.append("Svarslängd: \(storageService.settings.answerLength.promptLabel).")
+        if storageService.settings.language == "en" {
+            parts.append("Använd engelska som standardspråk.")
+        } else if storageService.settings.language == "sv" {
+            parts.append("Använd svenska som standardspråk.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+
     private func localChatPrompt(systemPrompt: String, userInput: String) -> String {
-        let recentContext = messages
+        var history = messages
             .filter { $0.role == .user || $0.role == .assistant }
             .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        if history.last?.role == .user,
+           history.last?.content.trimmingCharacters(in: .whitespacesAndNewlines) == userInput.trimmingCharacters(in: .whitespacesAndNewlines) {
+            history.removeLast()
+        }
+
+        let recentContext = history
             .suffix(8)
             .map { "\($0.role == .user ? "Användare" : "Ikarus"): \($0.content)" }
             .joined(separator: "\n\n")
@@ -471,11 +536,14 @@ extension ChatView {
     init(previewMessages: [Message] = []) {
         _messages = State(initialValue: previewMessages)
         _currentThread = State(initialValue: nil)
+        _currentCodeThread = State(initialValue: nil)
     }
 
     init(existingThread: ConversationThread) {
-        _messages = State(initialValue: existingThread.messages)
-        _currentThread = State(initialValue: existingThread)
+        _messages = State(initialValue: existingThread.isCodeThread ? [] : existingThread.messages)
+        _currentThread = State(initialValue: existingThread.isCodeThread ? nil : existingThread)
+        _currentCodeThread = State(initialValue: existingThread.isCodeThread ? existingThread : nil)
+        _selectedMode = State(initialValue: existingThread.isCodeThread ? .code : .chat)
     }
 }
 

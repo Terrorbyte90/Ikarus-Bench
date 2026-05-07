@@ -37,14 +37,15 @@ struct SettingsView: View {
                     headerSection
 
                     // Sections
-                    settingsSection("Utseende") { appearanceSection }
-                    settingsSection("Modeller") { modelsSection }
-                    settingsSection("API-nycklar") { apiKeysSection }
-                    settingsSection("Personalisering") { personalizationSection }
-                    settingsSection("Svar") { answerSection }
-                    settingsSection("Integritet") { privacySection }
-                    settingsSection("Användning") { usageSection }
-                    settingsSection("Data") { dataSection }
+            settingsSection("Utseende") { appearanceSection }
+            settingsSection("Modeller") { modelsSection }
+            settingsSection("API-nycklar") { apiKeysSection }
+            settingsSection("Personalisering") { personalizationSection }
+            settingsSection("Svar") { answerSection }
+            settingsSection("Språk och röst") { languageVoiceSection }
+            settingsSection("Integritet") { privacySection }
+            settingsSection("Användning") { usageSection }
+            settingsSection("Data") { dataSection }
 
                     // Version
                     Text("Ikarus 1.0")
@@ -266,7 +267,7 @@ struct SettingsView: View {
                 .tint(teal)
             }
             Divider().padding(.leading, 54)
-            settingsRow(icon: "ruler", iconColor: Color(hex: "8E8E93"), title: "Svarsbutik") {
+            settingsRow(icon: "ruler", iconColor: Color(hex: "8E8E93"), title: "Svarslängd") {
                 Picker("", selection: Binding(
                     get: { settings.answerLength },
                     set: { storage.updateSetting(\.answerLength, value: $0) }
@@ -274,6 +275,50 @@ struct SettingsView: View {
                     Text("Kort").tag(AppSettings.AnswerLength.short)
                     Text("Medium").tag(AppSettings.AnswerLength.medium)
                     Text("Långt").tag(AppSettings.AnswerLength.long)
+                }
+                .pickerStyle(.menu)
+                .tint(teal)
+            }
+        }
+    }
+
+    // MARK: - Language & Voice
+
+    private var languageVoiceSection: some View {
+        VStack(spacing: 0) {
+            settingsRow(icon: "globe", iconColor: teal, title: "Språk") {
+                Picker("", selection: Binding(
+                    get: { settings.language },
+                    set: { storage.updateSetting(\.language, value: $0) }
+                )) {
+                    Text("Svenska").tag("sv")
+                    Text("English").tag("en")
+                    Text("System").tag("system")
+                }
+                .pickerStyle(.menu)
+                .tint(teal)
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "waveform", iconColor: Color(hex: "38686A"), title: "Röst") {
+                Picker("", selection: Binding(
+                    get: { settings.voiceId },
+                    set: { storage.updateSetting(\.voiceId, value: $0) }
+                )) {
+                    Text("Standard").tag("elevenlabs-default")
+                    Text("Mjuk").tag("elevenlabs-soft")
+                    Text("Snabb").tag("elevenlabs-fast")
+                }
+                .pickerStyle(.menu)
+                .tint(teal)
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "map", iconColor: Color(hex: "34C759"), title: "Kartleverantör") {
+                Picker("", selection: Binding(
+                    get: { settings.mapProvider },
+                    set: { storage.updateSetting(\.mapProvider, value: $0) }
+                )) {
+                    Text("Apple").tag(AppSettings.MapProvider.apple)
+                    Text("Google").tag(AppSettings.MapProvider.google)
                 }
                 .pickerStyle(.menu)
                 .tint(teal)
@@ -355,13 +400,21 @@ struct SettingsView: View {
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(textFaint)
+                .textCase(.uppercase)
+                .tracking(0.5)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 8)
+
             VStack(spacing: 0) {
                 content()
             }
             .background(Color.white)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
-            .padding(.top, 14)
         }
     }
 

@@ -184,6 +184,25 @@ class GitHubService: ObservableObject {
         return text
     }
 
+    func listRecentCommits(ownerRepo: String, branch: String? = nil, limit: Int = 5) async throws -> [GitHubCommitSummary] {
+        var query = [
+            URLQueryItem(name: "per_page", value: String(max(1, min(limit, 20))))
+        ]
+        if let branch {
+            query.append(URLQueryItem(name: "sha", value: branch))
+        }
+        let data = try await githubData(for: apiURL("repos", ownerRepo, "commits", queryItems: query))
+        let commits = try JSONDecoder().decode([GitHubCommitResponse].self, from: data)
+        return commits.map { item in
+            GitHubCommitSummary(
+                sha: String(item.sha.prefix(7)),
+                message: item.commit.message.components(separatedBy: "\n").first ?? item.commit.message,
+                author: item.commit.author?.name ?? "Okänd",
+                date: item.commit.author?.date ?? ""
+            )
+        }
+    }
+
     func createOrUpdateFile(ownerRepo: String, path: String, content: String, message: String, branch: String) async throws {
         let sha = try? await contentSHA(ownerRepo: ownerRepo, path: path, branch: branch)
         let url = apiURL("repos", ownerRepo, "contents", path)
@@ -323,6 +342,28 @@ struct GitTreeResponse: Codable {
 struct GitHubContentFile: Codable {
     let sha: String
     let content: String
+}
+
+struct GitHubCommitSummary: Codable {
+    let sha: String
+    let message: String
+    let author: String
+    let date: String
+}
+
+private struct GitHubCommitResponse: Codable {
+    let sha: String
+    let commit: Commit
+
+    struct Commit: Codable {
+        let message: String
+        let author: Author?
+    }
+
+    struct Author: Codable {
+        let name: String
+        let date: String
+    }
 }
 
 struct UpdateFileRequest: Codable {

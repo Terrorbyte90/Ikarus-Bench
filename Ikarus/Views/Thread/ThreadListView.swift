@@ -6,10 +6,14 @@ struct ThreadListView: View {
     var onSettings: (() -> Void)? = nil
     var onNewThread: (() -> Void)? = nil
     var onSelectThread: ((ConversationThread) -> Void)? = nil
+    var showsCodeThreads: Bool = false
 
     @State private var searchText = ""
     @State private var showingDeleteAlert = false
+    @State private var showingRenameAlert = false
     @State private var threadToDelete: ConversationThread?
+    @State private var threadToRename: ConversationThread?
+    @State private var renameTitle = ""
     @State private var selectedThread: ConversationThread?
     @State private var showingChat = false
 
@@ -20,7 +24,9 @@ struct ThreadListView: View {
     private let textFaint = Color(hex: "BCBCBE")
 
     private var filteredThreads: [ConversationThread] {
-        let all = storage.threads.sorted { $0.timestamp > $1.timestamp }
+        let all = storage.threads
+            .filter { $0.isCodeThread == showsCodeThreads }
+            .sorted { $0.timestamp > $1.timestamp }
         if searchText.isEmpty { return all }
         return all.filter {
             $0.title.localizedCaseInsensitiveContains(searchText) ||
@@ -60,6 +66,17 @@ struct ThreadListView: View {
         } message: {
             Text("Den här tråden raderas permanent.")
         }
+        .alert("Döp om tråd", isPresented: $showingRenameAlert) {
+            TextField("Namn", text: $renameTitle)
+            Button("Spara") {
+                if let threadToRename {
+                    storage.renameThread(threadToRename, title: renameTitle)
+                }
+            }
+            Button("Avbryt", role: .cancel) {}
+        } message: {
+            Text("Ge tråden ett tydligare namn.")
+        }
     }
 
     // MARK: - Header
@@ -80,7 +97,7 @@ struct ThreadListView: View {
 
             Spacer()
 
-            Text("s54xksdn7y72470")
+            Text(showsCodeThreads ? "Code-trådar" : "Chatt-trådar")
                 .font(.system(size: 15))
                 .foregroundColor(textPrimary)
 
@@ -129,7 +146,18 @@ struct ThreadListView: View {
                 ForEach(grouped, id: \.0) { section, threads in
                     VStack(spacing: 0) {
                         ForEach(threads) { thread in
-                            ThreadCell(thread: thread)
+                            ThreadCell(
+                                thread: thread,
+                                onRename: {
+                                    threadToRename = thread
+                                    renameTitle = thread.title
+                                    showingRenameAlert = true
+                                },
+                                onDelete: {
+                                    threadToDelete = thread
+                                    showingDeleteAlert = true
+                                }
+                            )
                                 .onTapGesture {
                                     if let onSelectThread { onSelectThread(thread) }
                                     else {
@@ -167,7 +195,7 @@ struct ThreadListView: View {
             Text(searchText.isEmpty ? "Inga trådar än" : "Inga resultat")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(textMuted)
-            Text(searchText.isEmpty ? "Dina samtal sparas här automatiskt" : "Prova ett annat sökord")
+            Text(searchText.isEmpty ? (showsCodeThreads ? "Dina code-sessioner sparas här" : "Dina samtal sparas här automatiskt") : "Prova ett annat sökord")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
             Spacer()

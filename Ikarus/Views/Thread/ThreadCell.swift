@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ThreadCell: View {
     let thread: ConversationThread
+    var onRename: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
 
     private let teal = Color(hex: "2A7A7F")
@@ -50,11 +51,27 @@ struct ThreadCell: View {
 
             Spacer(minLength: 8)
 
-            Image(systemName: "ellipsis")
-                .font(.system(size: 18))
-                .foregroundColor(textMuted)
-                .frame(width: 36, height: 36)
-                .offset(y: -4)
+            Menu {
+                Button {
+                    onRename?()
+                } label: {
+                    Label("Döp om", systemImage: "pencil")
+                }
+
+                Button(role: .destructive) {
+                    onDelete?()
+                } label: {
+                    Label("Ta bort", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(textMuted)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .offset(y: -4)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)

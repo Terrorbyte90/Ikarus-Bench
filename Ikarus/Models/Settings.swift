@@ -35,10 +35,26 @@ struct AppSettings: Codable {
     
     enum AnswerLength: String, Codable {
         case short, medium, long
+
+        var promptLabel: String {
+            switch self {
+            case .short: return "kort och tät"
+            case .medium: return "balanserad"
+            case .long: return "utförlig när det behövs"
+            }
+        }
     }
     
     enum AnswerFormat: String, Codable {
         case concise, detailed, structured
+
+        var promptLabel: String {
+            switch self {
+            case .concise: return "kortfattat"
+            case .detailed: return "detaljerat"
+            case .structured: return "strukturerat med tydlig markdown"
+            }
+        }
     }
     
     static var `default`: AppSettings {

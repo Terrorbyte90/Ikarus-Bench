@@ -60,12 +60,17 @@ final class AgentRouter: ObservableObject {
     func quickRoute(for input: String) -> AgentType {
         let lower = input.lowercased()
 
-        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "hänger", "häng", "exception", "nil", "stack trace", "segfault", "warning", "compile", "build failed", "test fail"]
-        let codeKeywords    = ["skriv", "implementera", "fixa", "ändra", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor", "lägg till", "ta bort"]
-        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram", "systemdesign"]
-        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter", "checklista"]
+        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "hänger", "häng", "freeze", "exception", "nil", "stack trace", "segfault", "warning", "compile", "build failed", "test fail", "regression", "långsam", "seg", "memory leak", "race"]
+        let codeKeywords    = ["skriv", "implementera", "fixa", "ändra", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor", "lägg till", "ta bort", "patch", "diff", "ui", "vy", "view", "service", "api"]
+        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram", "systemdesign", "skalbar", "dataflöde", "ansvar", "boundary"]
+        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter", "checklista", "prioritera", "milestone"]
+
+        if lower.contains("?") && !codeKeywords.contains(where: { lower.contains($0) }) && !debugKeywords.contains(where: { lower.contains($0) }) {
+            return .chat
+        }
 
         if debugKeywords.contains(where: { lower.contains($0) })   { return .debug }
+        if lower.contains("varför") && (lower.contains("inte") || lower.contains("fel")) { return .debug }
         if archKeywords.contains(where: { lower.contains($0) })    { return .architect }
         if planKeywords.contains(where: { lower.contains($0) })    { return .plan }
         if codeKeywords.contains(where: { lower.contains($0) })    { return .coder }

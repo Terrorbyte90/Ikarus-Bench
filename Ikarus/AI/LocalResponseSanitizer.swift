@@ -31,11 +31,17 @@ enum LocalResponseSanitizer {
             "<|im_end|>",
             "<|endoftext|>",
             "<|im_start|>",
+            "User:",
             "\nUser:",
+            "user:",
             "\nuser:",
+            "Human:",
             "\nHuman:",
+            "human:",
             "\nhuman:",
+            "Assistant:",
             "\nAssistant:",
+            "assistant:",
             "\nassistant:"
         ]
 
