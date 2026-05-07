@@ -95,7 +95,8 @@ final class MediaGenerationService: ObservableObject {
     }
 
     func generateVideo(prompt: String, model: AIModel, duration: Int, resolution: String, aspectRatio: String) async {
-        let estimatedCost = (model.mediaUnitPrice ?? 0) * Double(duration)
+        let request = model.validVideoRequest(duration: duration, resolution: resolution, aspectRatio: aspectRatio)
+        let estimatedCost = (model.mediaUnitPrice ?? 0) * Double(request.duration)
         let item = MediaGenerationItem(kind: .video, prompt: prompt, modelId: model.id, cost: estimatedCost)
         items.insert(item, at: 0)
         isGenerating = true
@@ -106,20 +107,20 @@ final class MediaGenerationService: ObservableObject {
             let submitted = try await openRouter.submitVideoGeneration(
                 prompt: prompt,
                 model: model,
-                duration: duration,
-                resolution: resolution,
-                aspectRatio: aspectRatio,
+                duration: request.duration,
+                resolution: request.resolution,
+                aspectRatio: request.aspectRatio,
                 generateAudio: true
             )
             update(item.id) { draft in
-                draft.detail = "Jobb \(submitted.id): \(submitted.status)"
+                draft.detail = "Jobb \(submitted.id): \(submitted.status) · \(request.resolution), \(request.aspectRatio), \(request.duration)s"
             }
 
             var latest = submitted
-            for _ in 0..<36 {
-                guard latest.status == "pending" || latest.status == "in_progress",
+            for _ in 0..<60 {
+                guard latest.isActive,
                       let pollingURL = latest.pollingURL else { break }
-                try await Task.sleep(nanoseconds: 5_000_000_000)
+                try await Task.sleep(nanoseconds: 3_000_000_000)
                 latest = try await openRouter.pollVideoJob(pollingURL)
                 update(item.id) { draft in
                     draft.detail = "Jobb \(latest.id): \(latest.status)"
@@ -128,15 +129,22 @@ final class MediaGenerationService: ObservableObject {
 
             update(item.id) { draft in
                 if latest.status == "completed" {
-                    draft.url = latest.unsignedURLs?.first
+                    draft.detail = "Laddar ner video..."
+                } else if latest.status == "failed" || latest.status == "cancelled" || latest.status == "expired" {
+                    draft.status = .failed
+                    draft.detail = latest.error ?? "Videogenereringen misslyckades: \(latest.status)."
+                } else {
+                    draft.detail = "Videon genereras fortfarande hos OpenRouter."
+                }
+            }
+
+            if latest.status == "completed" {
+                let localURL = try await openRouter.downloadVideoAsset(for: latest)
+                update(item.id) { draft in
+                    draft.url = localURL
                     draft.status = .completed
                     draft.cost = latest.usage?.cost ?? estimatedCost
                     draft.detail = "Video klar"
-                } else if latest.status == "failed" {
-                    draft.status = .failed
-                    draft.detail = latest.error ?? "Videogenereringen misslyckades."
-                } else {
-                    draft.detail = "Videon genereras fortfarande hos OpenRouter."
                 }
             }
         } catch {

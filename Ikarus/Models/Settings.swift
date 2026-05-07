@@ -63,7 +63,7 @@ struct AppSettings: Codable {
             selectedModelId: "qwen1.7b",
             codeModelId: "qwen3.6-plus",
             discoveryModelId: "qwen1.7b",
-            imageGenModelId: "google/gemini-3.1-flash-image-preview",
+            imageGenModelId: "black-forest-labs/flux.2-klein-4b",
             videoGenModelId: "google/veo-3.1-lite",
             thinkingEnabledByModel: [:],
             theme: .system,

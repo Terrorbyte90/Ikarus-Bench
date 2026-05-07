@@ -33,6 +33,49 @@ struct AIModel: Identifiable, Hashable, Codable {
     var isPremium: Bool {
         isPro || isMax
     }
+
+    var supportedVideoDurations: [Int] {
+        switch openRouterSlug {
+        case "google/veo-3.1-lite", "google/veo-3.1-fast", "google/veo-3.1":
+            return [4, 6, 8]
+        case "alibaba/wan-2.7":
+            return [2, 3, 4, 5, 6, 7, 8, 9, 10]
+        case "openai/sora-2-pro":
+            return [4, 8, 12, 16, 20]
+        default:
+            return [4, 5, 6, 8, 10]
+        }
+    }
+
+    var supportedVideoResolutions: [String] {
+        switch openRouterSlug {
+        case "google/veo-3.1-lite":
+            return ["720p", "1080p"]
+        case "google/veo-3.1-fast", "google/veo-3.1":
+            return ["720p", "1080p", "4K"]
+        case "alibaba/wan-2.7", "openai/sora-2-pro":
+            return ["720p", "1080p"]
+        default:
+            return ["720p"]
+        }
+    }
+
+    var supportedVideoAspectRatios: [String] {
+        switch openRouterSlug {
+        case "alibaba/wan-2.7":
+            return ["16:9", "9:16", "1:1", "4:3", "3:4"]
+        default:
+            return ["16:9", "9:16"]
+        }
+    }
+
+    func validVideoRequest(duration: Int, resolution: String, aspectRatio: String) -> (duration: Int, resolution: String, aspectRatio: String) {
+        let durations = supportedVideoDurations
+        let validDuration = durations.min { abs($0 - duration) < abs($1 - duration) } ?? durations[0]
+        let validResolution = supportedVideoResolutions.contains(resolution) ? resolution : supportedVideoResolutions[0]
+        let validAspectRatio = supportedVideoAspectRatios.contains(aspectRatio) ? aspectRatio : supportedVideoAspectRatios[0]
+        return (validDuration, validResolution, validAspectRatio)
+    }
     
     static let allModels: [AIModel] = [
         AIModel(

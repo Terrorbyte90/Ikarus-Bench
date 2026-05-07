@@ -13,7 +13,7 @@ struct MediaView: View {
     @State private var aspectRatio = "16:9"
     @State private var imageSize = "1K"
     @State private var videoResolution = "720p"
-    @State private var videoDuration = 5
+    @State private var videoDuration = 4
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -40,6 +40,7 @@ struct MediaView: View {
         .onAppear {
             imageModel = AIModel.model(by: storage.settings.imageGenModelId) ?? AIModel.imageGenerationModels.first!
             videoModel = AIModel.model(by: storage.settings.videoGenModelId) ?? AIModel.videoGenerationModels.first!
+            normalizeVideoOptions(for: videoModel)
         }
         .sheet(isPresented: $showModelSelector) {
             ModelSelectorSheet(
@@ -55,6 +56,12 @@ struct MediaView: View {
         }
         .onChange(of: videoModel) { model in
             storage.updateSetting(\.videoGenModelId, value: model.id)
+            normalizeVideoOptions(for: model)
+        }
+        .onChange(of: mode) { newMode in
+            if newMode == .video {
+                normalizeVideoOptions(for: videoModel)
+            }
         }
     }
 
@@ -74,7 +81,7 @@ struct MediaView: View {
                     }
 
                     Menu {
-                        ForEach(["1:1", "16:9", "9:16", "4:3", "3:4"], id: \.self) { value in
+                        ForEach(currentAspectRatios, id: \.self) { value in
                             Button(value) { aspectRatio = value }
                         }
                     } label: {
@@ -91,22 +98,32 @@ struct MediaView: View {
                         }
                     } else {
                         Menu {
-                            ForEach(["480p", "720p", "1080p", "4K"], id: \.self) { value in
+                            ForEach(videoModel.supportedVideoResolutions, id: \.self) { value in
                                 Button(value) { videoResolution = value }
                             }
                         } label: {
                             chipLabel(title: videoResolution, subtitle: "Upplösning", icon: "video")
                         }
 
-                        Stepper("\(videoDuration)s", value: $videoDuration, in: 3...15)
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .frame(height: 42)
-                            .background(Color.white)
-                            .clipShape(Capsule())
+                        Menu {
+                            ForEach(videoModel.supportedVideoDurations, id: \.self) { value in
+                                Button("\(value)s") { videoDuration = value }
+                            }
+                        } label: {
+                            chipLabel(title: "\(videoDuration)s", subtitle: "Längd", icon: "timer")
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
+            }
+
+            if let error = media.lastError {
+                Text(error)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color(hex: "FF3B30"))
+                    .lineLimit(3)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.top, 4)
@@ -202,7 +219,7 @@ struct MediaView: View {
                 } else if item.kind == .image, let url = item.url {
                     GeneratedImageView(dataURL: url)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else if item.kind == .video, let url = item.url, let videoURL = URL(string: url) {
+                } else if item.kind == .video, let url = item.url, let videoURL = videoURL(from: url) {
                     VideoPlayer(player: AVPlayer(url: videoURL))
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 } else {
@@ -216,6 +233,13 @@ struct MediaView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundColor(textPrimary)
                 .lineLimit(2)
+
+            if item.status == .failed, let detail = item.detail {
+                Text(detail)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(hex: "FF3B30"))
+                    .lineLimit(3)
+            }
 
             HStack {
                 Text(AIModel.model(by: item.modelId)?.name ?? item.modelId)
@@ -267,6 +291,10 @@ struct MediaView: View {
         mode == .image ? imageModel : videoModel
     }
 
+    private var currentAspectRatios: [String] {
+        mode == .image ? ["1:1", "16:9", "9:16", "4:3", "3:4"] : videoModel.supportedVideoAspectRatios
+    }
+
     private var canGenerate: Bool {
         !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !media.isGenerating
     }
@@ -282,6 +310,7 @@ struct MediaView: View {
     private func generate() {
         let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        normalizeVideoOptions(for: videoModel)
         prompt = ""
         hideKeyboard()
         Task {
@@ -296,6 +325,20 @@ struct MediaView: View {
     private func hideKeyboard() {
         inputFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func normalizeVideoOptions(for model: AIModel) {
+        let request = model.validVideoRequest(duration: videoDuration, resolution: videoResolution, aspectRatio: aspectRatio)
+        videoDuration = request.duration
+        videoResolution = request.resolution
+        aspectRatio = request.aspectRatio
+    }
+
+    private func videoURL(from value: String) -> URL? {
+        if let url = URL(string: value), url.scheme != nil {
+            return url
+        }
+        return URL(fileURLWithPath: value)
     }
 }
 

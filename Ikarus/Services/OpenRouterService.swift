@@ -55,14 +55,22 @@ class OpenRouterService: ObservableObject {
             stream: false
         )
         body["modalities"] = model.openRouterSlug.contains("flux") || model.openRouterSlug.contains("sourceful") ? ["image"] : ["image", "text"]
-        body["image_config"] = [
-            "aspect_ratio": aspectRatio,
-            "image_size": imageSize
+        var imageConfig: [String: Any] = [
+            "aspect_ratio": aspectRatio
         ]
+        if model.openRouterSlug.contains("gemini") {
+            imageConfig["image_size"] = imageSize
+        }
+        body["image_config"] = imageConfig
         let request = try await makeRequest(body: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         try validateResponse(response, data: data)
-        let decoded = try JSONDecoder().decode(OpenRouterResponse.self, from: data)
+        let decoded: OpenRouterResponse
+        do {
+            decoded = try JSONDecoder().decode(OpenRouterResponse.self, from: data)
+        } catch {
+            throw OpenRouterError.requestFailed(200, "Kunde inte tolka bildsvaret från OpenRouter: \(error.localizedDescription)")
+        }
         let images = decoded.choices.flatMap { choice in
             choice.message.images?.compactMap { $0.imageURL.url } ?? []
         }
@@ -97,12 +105,35 @@ class OpenRouterService: ObservableObject {
 
     nonisolated func pollVideoJob(_ pollingURL: String) async throws -> OpenRouterVideoJob {
         let key = await MainActor.run { apiKey }
-        guard let url = URL(string: pollingURL) else { throw OpenRouterError.invalidResponse }
+        guard let url = Self.openRouterURL(from: pollingURL) else { throw OpenRouterError.invalidResponse }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         try validateResponse(response, data: data)
         return try JSONDecoder().decode(OpenRouterVideoJob.self, from: data)
+    }
+
+    nonisolated func downloadVideoAsset(for job: OpenRouterVideoJob) async throws -> String {
+        let key = await MainActor.run { apiKey }
+        let preferredURL = job.unsignedURLs?.first ?? "/videos/\(job.id)/content?index=0"
+        guard let url = Self.openRouterURL(from: preferredURL) else { throw OpenRouterError.invalidResponse }
+        var request = URLRequest(url: url)
+        if url.host == "openrouter.ai" {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        let (temporaryURL, response) = try await URLSession.shared.download(for: request)
+        let data = try Data(contentsOf: temporaryURL)
+        try validateResponse(response, data: data)
+
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let folder = documents.appendingPathComponent("IkarusMedia", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("\(job.id).mp4")
+        if FileManager.default.fileExists(atPath: target.path) {
+            try FileManager.default.removeItem(at: target)
+        }
+        try FileManager.default.moveItem(at: temporaryURL, to: target)
+        return target.absoluteString
     }
     
     nonisolated func streamChatCompletion(
@@ -227,7 +258,7 @@ class OpenRouterService: ObservableObject {
     private nonisolated func makeRequest(body: [String: Any], path: String = "/chat/completions") async throws -> URLRequest {
         let key = await MainActor.run { apiKey }
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OpenRouterError.missingAPIKey }
-        let url = URL(string: "\(Self.baseURL)\(path)")!
+        let url = Self.openRouterURL(from: path)!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -236,6 +267,15 @@ class OpenRouterService: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    private nonisolated static func openRouterURL(from value: String) -> URL? {
+        if let absolute = URL(string: value), absolute.scheme != nil {
+            return absolute
+        }
+        let normalized = value.hasPrefix("/api/v1") ? String(value.dropFirst("/api/v1".count)) : value
+        let path = normalized.hasPrefix("/") ? normalized : "/\(normalized)"
+        return URL(string: "\(baseURL)\(path)")
     }
 
     private nonisolated func validateResponse(_ response: URLResponse, data: Data) throws {
@@ -293,13 +333,19 @@ struct OpenRouterResponse: Codable {
 }
 
 struct OpenRouterChoice: Codable {
-    let message: OpenRouterMessage
+    let message: OpenRouterResponseMessage
     let finishReason: String?
     
     enum CodingKeys: String, CodingKey {
         case message
         case finishReason = "finish_reason"
     }
+}
+
+struct OpenRouterResponseMessage: Codable {
+    let role: String?
+    let content: String?
+    let images: [OpenRouterImage]?
 }
 
 private struct OpenRouterStreamChunk: Codable {
@@ -338,6 +384,13 @@ struct OpenRouterUsage: Codable {
         case completionTokens = "completion_tokens"
         case totalTokens = "total_tokens"
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        promptTokens = try container.decodeIfPresent(Int.self, forKey: .promptTokens) ?? 0
+        completionTokens = try container.decodeIfPresent(Int.self, forKey: .completionTokens) ?? 0
+        totalTokens = try container.decodeIfPresent(Int.self, forKey: .totalTokens) ?? promptTokens + completionTokens
+    }
 }
 
 struct OpenRouterVideoJob: Codable {
@@ -355,6 +408,10 @@ struct OpenRouterVideoJob: Codable {
         case unsignedURLs = "unsigned_urls"
         case usage
         case error
+    }
+
+    var isActive: Bool {
+        status == "pending" || status == "queued" || status == "in_progress" || status == "processing"
     }
 }
 
