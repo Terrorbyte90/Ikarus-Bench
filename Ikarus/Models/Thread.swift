@@ -1,6 +1,6 @@
-import SwiftUI
+import Foundation
 
-struct Thread: Identifiable, Codable, Equatable {
+struct ConversationThread: Identifiable, Codable, Equatable {
     let id: String
     var title: String
     var preview: String
@@ -11,7 +11,7 @@ struct Thread: Identifiable, Codable, Equatable {
     var branchName: String?
     var hasDeepResearch: Bool
     var isPushed: Bool
-    
+
     init(
         id: String = UUID().uuidString,
         title: String,
@@ -35,24 +35,19 @@ struct Thread: Identifiable, Codable, Equatable {
         self.hasDeepResearch = hasDeepResearch
         self.isPushed = isPushed
     }
-    
+
     var timeAgoDisplay: String {
         let interval = Date().timeIntervalSince(timestamp)
-        if interval < 60 {
-            return "1m"
-        } else if interval < 3600 {
-            return "\(Int(interval / 60))m"
-        } else if interval < 86400 {
-            return "\(Int(interval / 3600))h"
-        } else {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "d MMM"
-            formatter.locale = Locale(identifier: "sv_SE")
-            return formatter.string(from: timestamp)
+        if interval < 60 { return "1m" }
+        else if interval < 3600 { return "\(Int(interval / 60))m" }
+        else if interval < 86400 { return "\(Int(interval / 3600))h" }
+        else {
+            let f = DateFormatter()
+            f.dateFormat = "d MMM"
+            f.locale = Locale(identifier: "sv_SE")
+            return f.string(from: timestamp)
         }
     }
-    
-    static func == (lhs: Thread, rhs: Thread) -> Bool {
-        lhs.id == rhs.id
-    }
+
+    static func == (lhs: ConversationThread, rhs: ConversationThread) -> Bool { lhs.id == rhs.id }
 }

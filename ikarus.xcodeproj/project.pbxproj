@@ -6,12 +6,32 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		9B3DAE112FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Resources */ = {isa = PBXBuildFile; fileRef = 9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */; };
+		9B3DAE122FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9B3DAE132FA8A00100C0B65F /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				9B3DAE122FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		9B3DAD8C2FA8907300C0B65F /* ikarus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ikarus.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Ikarus/Vendor/llama.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		9B3DAD8E2FA8907300C0B65F /* ikarus */ = {
+		9B3DAD8E2FA8907300C0B65F /* Ikarus */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Ikarus;
 			sourceTree = "<group>";
@@ -29,11 +49,20 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		9B361E352FAC19C9002BB56D /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		9B3DAD832FA8907300C0B65F = {
 			isa = PBXGroup;
 			children = (
-				9B3DAD8E2FA8907300C0B65F /* ikarus */,
+				9B3DAD8E2FA8907300C0B65F /* Ikarus */,
 				9B3DAD8D2FA8907300C0B65F /* Products */,
+				9B361E352FAC19C9002BB56D /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -55,13 +84,14 @@
 				9B3DAD882FA8907300C0B65F /* Sources */,
 				9B3DAD892FA8907300C0B65F /* Frameworks */,
 				9B3DAD8A2FA8907300C0B65F /* Resources */,
+				9B3DAE132FA8A00100C0B65F /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				9B3DAD8E2FA8907300C0B65F /* ikarus */,
+				9B3DAD8E2FA8907300C0B65F /* Ikarus */,
 			);
 			name = ikarus;
 			packageProductDependencies = (
@@ -109,6 +139,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9B3DAE112FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -256,9 +287,17 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = G648H762LD;
 				ENABLE_PREVIEWS = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Ikarus/Vendor",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Ikarus",
+				);
 				INFOPLIST_FILE = "";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ikarus";
+				INFOPLIST_KEY_CFBundleDisplayName = Ikarus;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -278,6 +317,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Ikarus/Resources/Ikarus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -293,9 +333,17 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = G648H762LD;
 				ENABLE_PREVIEWS = YES;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Ikarus/Vendor",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Ikarus",
+				);
 				INFOPLIST_FILE = "";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ikarus";
+				INFOPLIST_KEY_CFBundleDisplayName = Ikarus;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -315,6 +363,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Ikarus/Resources/Ikarus-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

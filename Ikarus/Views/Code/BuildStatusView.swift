@@ -154,6 +154,7 @@ struct BuildStatusView: View {
 struct BuildProgressBar: View {
     let startTime: Date
     @State private var progress: Double = 0.0
+    @State private var timer: Timer?
     private let teal = Color(hex: "2A7A7F")
 
     var body: some View {
@@ -169,16 +170,25 @@ struct BuildProgressBar: View {
         }
         .frame(height: 6)
         .onAppear { startProgress() }
+        .onDisappear {
+            timer?.invalidate()
+            timer = nil
+        }
     }
 
     private func startProgress() {
-        // Simulerar progress upp till 90% — verklig status från Xcode-output
-        Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { timer in
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { timer in
+            DispatchQueue.main.async {
+                guard progress < 0.9 else {
+                    timer.invalidate()
+                    self.timer = nil
+                    return
+                }
             if progress < 0.9 {
                 progress += Double.random(in: 0.05...0.15)
                 progress = min(progress, 0.9)
-            } else {
-                timer.invalidate()
+                }
             }
         }
     }

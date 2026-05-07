@@ -1,17 +1,20 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var storage = StorageService.shared
+    var onBack: (() -> Void)? = nil
+
     @State private var showingModelSelector = false
     @State private var modelSelectorTarget: ModelTarget = .chat
     @State private var showingCustomInstructions = false
     @State private var showingClearDataAlert = false
 
-    // API keys (in-memory only — KeyChain integration later)
-    @State private var openAIKey = ""
-    @State private var anthropicKey = ""
-    @State private var googleKey = ""
-    @State private var perplexityKey = ""
+    @State private var openRouterKey = ""
+    @State private var tavilyKey = ""
+    @State private var githubKey = ""
+    @State private var elevenLabsKey = ""
+    @State private var geminiKey = ""
 
     private let teal = Color(hex: "2A7A7F")
     private let bg = Color(hex: "F9F9F9")
@@ -20,13 +23,13 @@ struct SettingsView: View {
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
 
-    enum ModelTarget { case chat, code, image, video }
+    enum ModelTarget { case chat, code, discovery, image, video }
 
     var settings: AppSettings { storage.settings }
 
     var body: some View {
         ZStack {
-            bg.ignoresSafeArea()
+            sheetBg.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
@@ -44,7 +47,7 @@ struct SettingsView: View {
                     settingsSection("Data") { dataSection }
 
                     // Version
-                    Text("Ikarus 1.0  •  Byggd med ♥")
+                    Text("Ikarus 1.0")
                         .font(.system(size: 12))
                         .foregroundColor(textFaint)
                         .padding(.top, 24)
@@ -69,37 +72,57 @@ struct SettingsView: View {
     // MARK: - Header
 
     private var headerSection: some View {
-        HStack(spacing: 14) {
-            // Avatar / orb
+        VStack(spacing: 20) {
+            ZStack {
+                Text("Inställningar")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(textPrimary)
+                    .frame(maxWidth: .infinity)
+
+                HStack {
+                    Button(action: {
+                        if let onBack {
+                            onBack()
+                        } else {
+                            dismiss()
+                        }
+                    }) {
+                        Image(systemName: onBack == nil ? "xmark" : "chevron.left")
+                            .font(.system(size: onBack == nil ? 14 : 18, weight: .semibold))
+                            .foregroundColor(textPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(Color(hex: "E8E7E3"))
+                            .clipShape(Circle())
+                    }
+                    Spacer()
+                }
+            }
+
+            HStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: "2A7A7F"), Color(hex: "1A5A5F")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(Color(hex: "E0DED9"))
                     .frame(width: 52, height: 52)
-                Text("ι")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundColor(.white)
+                Text("S")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(Color(hex: "555555"))
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ikarus")
-                    .font(.system(size: 18, weight: .bold))
+                Text("s54xksdn7y72470")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(textPrimary)
-                Text(settings.profession.isEmpty ? "Anpassa din AI-assistent" : settings.profession)
-                    .font(.system(size: 13))
-                    .foregroundColor(textMuted)
+                Text("Hantera konto")
+                    .font(.system(size: 14))
+                    .foregroundColor(teal)
             }
 
             Spacer()
+            }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
     }
 
     // MARK: - Appearance
@@ -143,6 +166,17 @@ struct SettingsView: View {
             }
             Divider().padding(.leading, 16)
             ModelRow(
+                title: "Discoverymodell",
+                subtitle: "Nyheter via Tavily",
+                currentModelName: modelName(settings.discoveryModelId ?? "qwen1.7b"),
+                badge: modelBadge(settings.discoveryModelId ?? "qwen1.7b"),
+                badgeColor: modelBadgeColor(settings.discoveryModelId ?? "qwen1.7b")
+            ) {
+                modelSelectorTarget = .discovery
+                showingModelSelector = true
+            }
+            Divider().padding(.leading, 16)
+            ModelRow(
                 title: "Bildmodell",
                 subtitle: "Bildgenerering",
                 currentModelName: modelName(settings.imageGenModelId),
@@ -170,13 +204,15 @@ struct SettingsView: View {
 
     private var apiKeysSection: some View {
         VStack(spacing: 0) {
-            APIKeyRow(provider: "OpenAI",      icon: "sparkles",      iconColor: Color(hex: "10A37F"), apiKey: $openAIKey)
+            APIKeyRow(provider: "OpenRouter",  icon: "sparkles",      iconColor: teal,                  keychainKey: "IKARUS_OPENROUTER_KEY", apiKey: $openRouterKey)
             Divider().padding(.leading, 62)
-            APIKeyRow(provider: "Anthropic",   icon: "a.circle",      iconColor: Color(hex: "CC785C"), apiKey: $anthropicKey)
+            APIKeyRow(provider: "Tavily",      icon: "magnifyingglass.circle", iconColor: Color(hex: "2A7A7F"), keychainKey: "IKARUS_TAVILY_KEY", apiKey: $tavilyKey)
             Divider().padding(.leading, 62)
-            APIKeyRow(provider: "Google AI",   icon: "g.circle",      iconColor: Color(hex: "4285F4"), apiKey: $googleKey)
+            APIKeyRow(provider: "GitHub",      icon: "chevron.left.forwardslash.chevron.right", iconColor: Color(hex: "1A1A1A"), keychainKey: "IKARUS_GITHUB_TOKEN", apiKey: $githubKey)
             Divider().padding(.leading, 62)
-            APIKeyRow(provider: "Perplexity",  icon: "magnifyingglass.circle", iconColor: teal,        apiKey: $perplexityKey)
+            APIKeyRow(provider: "ElevenLabs",  icon: "waveform",      iconColor: Color(hex: "38686A"), keychainKey: "IKARUS_ELEVENLABS_KEY", apiKey: $elevenLabsKey)
+            Divider().padding(.leading, 62)
+            APIKeyRow(provider: "Gemini",      icon: "sparkle",       iconColor: Color(hex: "4285F4"), keychainKey: "IKARUS_GEMINI_KEY", apiKey: $geminiKey)
         }
     }
 
@@ -319,21 +355,13 @@ struct SettingsView: View {
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(textFaint)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 8)
-
             VStack(spacing: 0) {
                 content()
             }
             .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
+            .padding(.top, 14)
         }
     }
 
@@ -425,6 +453,7 @@ struct SettingsView: View {
                 switch modelSelectorTarget {
                 case .chat: modelId = settings.selectedModelId
                 case .code: modelId = settings.codeModelId
+                case .discovery: modelId = settings.discoveryModelId ?? "qwen1.7b"
                 case .image: modelId = settings.imageGenModelId
                 case .video: modelId = settings.videoGenModelId
                 }
@@ -434,6 +463,7 @@ struct SettingsView: View {
                 switch modelSelectorTarget {
                 case .chat: storage.updateSetting(\.selectedModelId, value: newModel.id)
                 case .code: storage.updateSetting(\.codeModelId, value: newModel.id)
+                case .discovery: storage.updateSetting(\.discoveryModelId, value: Optional(newModel.id))
                 case .image: storage.updateSetting(\.imageGenModelId, value: newModel.id)
                 case .video: storage.updateSetting(\.videoGenModelId, value: newModel.id)
                 }

@@ -13,9 +13,16 @@ struct ModelSelectorSheet: View {
     private let divider = Color.black.opacity(0.07)
 
     private var filteredModels: [AIModel] {
-        if searchText.isEmpty { return AIModel.allModels }
-        return AIModel.allModels.filter {
+        let models = searchText.isEmpty ? AIModel.allModels : AIModel.allModels.filter {
             $0.name.localizedCaseInsensitiveContains(searchText)
+        }
+        return models.sorted { lhs, rhs in
+            if lhs.id == selectedModel.id { return true }
+            if rhs.id == selectedModel.id { return false }
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+            let lhsIndex = AIModel.allModels.firstIndex(of: lhs) ?? 0
+            let rhsIndex = AIModel.allModels.firstIndex(of: rhs) ?? 0
+            return lhsIndex < rhsIndex
         }
     }
 
@@ -31,41 +38,35 @@ struct ModelSelectorSheet: View {
                     .padding(.top, 10)
                     .padding(.bottom, 16)
 
-                // Title + close
-                HStack {
-                    Text("Välj modell")
+                ZStack {
+                    Text("Modeller")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(textPrimary)
-                    Spacer()
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(textMuted)
-                            .frame(width: 28, height: 28)
-                            .background(Color(hex: "E8E7E3"))
-                            .clipShape(Circle())
+
+                    HStack {
+                        Spacer()
+                        Button(action: { dismiss() }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(textMuted)
+                                .frame(width: 28, height: 28)
+                                .background(Color(hex: "E8E7E3"))
+                                .clipShape(Circle())
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 14)
+                .padding(.bottom, 8)
 
-                // Search
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14))
-                        .foregroundColor(textFaint)
-                    TextField("Sök modell...", text: $searchText)
-                        .font(.system(size: 15))
-                        .foregroundColor(textPrimary)
+                HStack {
+                    Text("Bäst")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(textMuted)
+                    Spacer()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.7))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 4)
 
-                // Model list
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 0) {
                         ForEach(filteredModels) { model in
@@ -78,7 +79,7 @@ struct ModelSelectorSheet: View {
                         }
                     }
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
                 }
@@ -95,60 +96,58 @@ struct ModelSelectorSheet: View {
             }
         }) {
             HStack(spacing: 12) {
-                // Icon circle
-                ZStack {
-                    Circle()
-                        .fill(model.isLocal ? teal.opacity(0.12) : Color(hex: "F2F1EE"))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: model.iconName)
-                        .font(.system(size: 17))
-                        .foregroundColor(model.isLocal ? teal : textPrimary)
-                }
+                ModelIconView(model: model, size: 30)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         Text(model.name)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(textPrimary)
 
-                        if model.isPro {
-                            badge("PRO", color: teal)
-                        }
                         if model.isMax {
-                            badge("MAX", color: Color(hex: "FF3B30"))
+                            badge("max", color: teal)
                         }
                         if model.isLocal {
-                            badge("LOCAL", color: Color(hex: "34C759"))
+                            badge("lokal", color: Color(hex: "34C759"))
                         }
                     }
                     Text(model.subtitle)
                         .font(.system(size: 12))
                         .foregroundColor(textMuted)
+                    Text(model.isLocal ? "Lokalt på enheten · $0.00 in / $0.00 ut per 1M tokens" : "\(String(format: "$%.2f", model.inputPricePerMillion)) in / \(String(format: "$%.2f", model.outputPricePerMillion)) ut per 1M tokens")
+                        .font(.system(size: 11))
+                        .foregroundColor(textFaint)
                 }
 
                 Spacer()
 
-                if model.isLocal {
-                    Text("Gratis")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: "34C759"))
-                } else {
-                    Text(model.priceDisplay)
-                        .font(.system(size: 11))
-                        .foregroundColor(textFaint)
-                        .multilineTextAlignment(.trailing)
-                }
-
                 if selectedModel.id == model.id {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(teal)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
+            .background(selectedModel.id == model.id ? Color(hex: "F7F7F4") : Color.white)
         }
         .buttonStyle(.plain)
+
+        if selectedModel.id == model.id && model.supportsThinking {
+            HStack {
+                Text("Med tänkande")
+                    .font(.system(size: 14))
+                    .foregroundColor(textPrimary)
+                Spacer()
+                Toggle("", isOn: .constant(true))
+                    .labelsHidden()
+                    .tint(teal)
+            }
+            .padding(.leading, 58)
+            .padding(.trailing, 16)
+            .padding(.bottom, 12)
+            .background(Color(hex: "F7F7F4"))
+        }
     }
 
     private func badge(_ text: String, color: Color) -> some View {

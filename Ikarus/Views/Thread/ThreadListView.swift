@@ -2,19 +2,24 @@ import SwiftUI
 
 struct ThreadListView: View {
     @StateObject private var storage = StorageService.shared
+    var onBack: (() -> Void)? = nil
+    var onSettings: (() -> Void)? = nil
+    var onNewThread: (() -> Void)? = nil
+    var onSelectThread: ((ConversationThread) -> Void)? = nil
+
     @State private var searchText = ""
     @State private var showingDeleteAlert = false
-    @State private var threadToDelete: Thread?
-    @State private var selectedThread: Thread?
+    @State private var threadToDelete: ConversationThread?
+    @State private var selectedThread: ConversationThread?
     @State private var showingChat = false
 
     private let teal = Color(hex: "2A7A7F")
-    private let bg = Color(hex: "F9F9F9")
+    private let bg = Color.white
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
 
-    private var filteredThreads: [Thread] {
+    private var filteredThreads: [ConversationThread] {
         let all = storage.threads.sorted { $0.timestamp > $1.timestamp }
         if searchText.isEmpty { return all }
         return all.filter {
@@ -28,13 +33,10 @@ struct ThreadListView: View {
             bg.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // Header
                 header
-
-                // Search bar
                 searchBar
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 16)
 
                 if filteredThreads.isEmpty {
                     emptyState
@@ -64,72 +66,76 @@ struct ThreadListView: View {
 
     private var header: some View {
         HStack {
-            Text("Trådar")
-                .font(.system(size: 22, weight: .bold))
+            Button(action: {
+                if let onBack { onBack() }
+                else { onSettings?() }
+            }) {
+                Image(systemName: onBack == nil ? "gearshape" : "chevron.left")
+                    .font(.system(size: onBack == nil ? 21 : 18, weight: onBack == nil ? .regular : .semibold))
+                    .foregroundColor(textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(onBack == nil ? Color.clear : Color(hex: "F2F1EE"))
+                    .clipShape(Circle())
+            }
+
+            Spacer()
+
+            Text("s54xksdn7y72470")
+                .font(.system(size: 15))
                 .foregroundColor(textPrimary)
 
             Spacer()
 
             Button(action: {
-                selectedThread = nil
-                showingChat = true
+                if let onSettings { onSettings() }
+                else if let onNewThread { onNewThread() }
+                else {
+                    selectedThread = nil
+                    showingChat = true
+                }
             }) {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 18))
-                    .foregroundColor(teal)
+                Image(systemName: onSettings == nil ? "square.and.pencil" : "gearshape")
+                    .font(.system(size: onSettings == nil ? 20 : 19, weight: .medium))
+                    .foregroundColor(textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: "F2F1EE"))
+                    .clipShape(Circle())
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
     }
-
-    // MARK: - Search Bar
 
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
-            TextField("Sök trådar...", text: $searchText)
+            TextField("Sök trådar", text: $searchText)
                 .font(.system(size: 15))
                 .foregroundColor(textPrimary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
+        .background(Color(hex: "F2F1EE"))
+        .clipShape(Capsule())
     }
-
-    // MARK: - Thread List
 
     private var threadList: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 0) {
-                // Group by date
                 let grouped = groupedThreads()
                 ForEach(grouped, id: \.0) { section, threads in
-                    // Section header
-                    HStack {
-                        Text(section)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(textFaint)
-                            .textCase(.uppercase)
-                            .tracking(0.5)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 18)
-                    .padding(.bottom, 6)
-
-                    // Threads in section
                     VStack(spacing: 0) {
                         ForEach(threads) { thread in
                             ThreadCell(thread: thread)
                                 .onTapGesture {
-                                    selectedThread = thread
-                                    showingChat = true
+                                    if let onSelectThread { onSelectThread(thread) }
+                                    else {
+                                        selectedThread = thread
+                                        showingChat = true
+                                    }
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
@@ -139,23 +145,18 @@ struct ThreadListView: View {
                                         Label("Ta bort", systemImage: "trash")
                                     }
                                 }
-
                             if thread.id != threads.last?.id {
-                                Divider()
-                                    .padding(.leading, 70)
+                                Color.clear.frame(height: 8)
                             }
                         }
                     }
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .padding(.horizontal, 16)
+                    .padding(.top, section == grouped.first?.0 ? 0 : 12)
                 }
             }
-            .padding(.bottom, 32)
+            .padding(.bottom, 88)
         }
     }
-
-    // MARK: - Empty State
 
     private var emptyState: some View {
         VStack(spacing: 16) {
@@ -174,31 +175,20 @@ struct ThreadListView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Group by date
-
-    private func groupedThreads() -> [(String, [Thread])] {
+    private func groupedThreads() -> [(String, [ConversationThread])] {
         let now = Date()
         let cal = Calendar.current
-
-        var today: [Thread] = []
-        var yesterday: [Thread] = []
-        var thisWeek: [Thread] = []
-        var older: [Thread] = []
-
+        var today: [ConversationThread] = []
+        var yesterday: [ConversationThread] = []
+        var thisWeek: [ConversationThread] = []
+        var older: [ConversationThread] = []
         for t in filteredThreads {
-            if cal.isDateInToday(t.timestamp) {
-                today.append(t)
-            } else if cal.isDateInYesterday(t.timestamp) {
-                yesterday.append(t)
-            } else if let weekAgo = cal.date(byAdding: .day, value: -7, to: now),
-                      t.timestamp > weekAgo {
-                thisWeek.append(t)
-            } else {
-                older.append(t)
-            }
+            if cal.isDateInToday(t.timestamp) { today.append(t) }
+            else if cal.isDateInYesterday(t.timestamp) { yesterday.append(t) }
+            else if let weekAgo = cal.date(byAdding: .day, value: -7, to: now), t.timestamp > weekAgo { thisWeek.append(t) }
+            else { older.append(t) }
         }
-
-        var result: [(String, [Thread])] = []
+        var result: [(String, [ConversationThread])] = []
         if !today.isEmpty { result.append(("Idag", today)) }
         if !yesterday.isEmpty { result.append(("Igår", yesterday)) }
         if !thisWeek.isEmpty { result.append(("Denna vecka", thisWeek)) }

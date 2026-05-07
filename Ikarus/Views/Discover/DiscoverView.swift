@@ -76,8 +76,11 @@ struct DiscoverView: View {
         .task {
             await loadArticles()
         }
+        .onChange(of: selectedCategory) { _ in
+            Task { await loadArticles() }
+        }
         .refreshable {
-            await loadArticles()
+            await loadArticles(forceRefresh: true)
         }
     }
 
@@ -188,7 +191,7 @@ struct DiscoverView: View {
             Text("Inga nyheter här")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(textMuted)
-            Text("Prova en annan kategori eller dra för att uppdatera")
+            Text(newsService.lastError ?? "Prova en annan kategori eller dra för att uppdatera")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
                 .multilineTextAlignment(.center)
@@ -200,9 +203,9 @@ struct DiscoverView: View {
 
     // MARK: - Load
 
-    private func loadArticles() async {
+    private func loadArticles(forceRefresh: Bool = false) async {
         isLoading = true
-        await newsService.generateNews(category: selectedCategory.name)
+        await newsService.generateNews(category: selectedCategory.name, forceRefresh: forceRefresh)
         isLoading = false
     }
 }

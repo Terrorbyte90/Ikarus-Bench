@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ThinkingStepsView: View {
     let steps: [Message.ThinkingStep]
-    @State private var expanded = false
+    @State private var expanded = true
 
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")

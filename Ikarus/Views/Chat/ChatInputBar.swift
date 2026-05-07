@@ -3,6 +3,7 @@ import SwiftUI
 struct ChatInputBar: View {
     @Binding var text: String
     @Binding var selectedModel: AIModel
+    @Binding var attachments: [Message.Attachment]
     let isGenerating: Bool
     @Binding var showModelSelector: Bool
     @Binding var showVoiceMode: Bool
@@ -11,90 +12,358 @@ struct ChatInputBar: View {
     @State private var showAttachments = false
 
     private let teal = Color(hex: "2A7A7F")
+    private let voiceTeal = Color(hex: "38686A")
     private let inputBg = Color.white
     private let textMuted = Color(hex: "8E8E93")
+    private let textPrimary = Color(hex: "1A1A1A")
 
     var body: some View {
         VStack(spacing: 0) {
-            // Text field row
-            TextField("Fråga vad som helst...", text: $text, axis: .vertical)
+            TextField("Ställ en fråga...", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 16))
-                .foregroundColor(Color(hex: "1A1A1A"))
+                .foregroundColor(textPrimary)
                 .lineLimit(1...6)
+                .submitLabel(.send)
+                .onSubmit {
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        onSend()
+                    }
+                }
                 .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, text.isEmpty ? 0 : 6)
+                .padding(.top, 16)
+                .padding(.bottom, text.isEmpty ? 10 : 8)
 
-            // Bottom toolbar
-            HStack(spacing: 4) {
-                // Plus — attachments
+            HStack(spacing: 8) {
                 Button(action: { showAttachments = true }) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(textMuted)
-                        .frame(width: 36, height: 36)
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundColor(Color(hex: "3A3A3C"))
+                            .frame(width: 34, height: 34)
+                            .background(Color(hex: "F2F2F2"))
+                            .clipShape(Circle())
+
+                        if !attachments.isEmpty {
+                            Circle()
+                                .fill(teal)
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                                .offset(x: 1, y: -1)
+                        }
+                    }
                 }
 
-                // Model circle button
                 Button(action: { showModelSelector = true }) {
-                    ZStack {
-                        Circle()
-                            .fill(Color(hex: "F2F1EE"))
-                            .frame(width: 28, height: 28)
-                        Image(systemName: selectedModel.iconName)
-                            .font(.system(size: 13))
-                            .foregroundColor(teal)
-                    }
+                    ModelIconView(model: selectedModel, size: 34)
                 }
 
                 Spacer()
 
-                // Filters
                 Button(action: {}) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16))
-                        .foregroundColor(textMuted)
-                        .frame(width: 36, height: 36)
+                        .foregroundColor(Color(hex: "3A3A3C"))
+                        .frame(width: 34, height: 34)
+                        .background(Color(hex: "F2F2F2"))
+                        .clipShape(Circle())
                 }
 
-                // Mic
                 Button(action: { showVoiceMode = true }) {
                     Image(systemName: "mic")
                         .font(.system(size: 16))
-                        .foregroundColor(textMuted)
-                        .frame(width: 36, height: 36)
+                        .foregroundColor(Color(hex: "3A3A3C"))
+                        .frame(width: 34, height: 34)
+                        .background(Color(hex: "F2F2F2"))
+                        .clipShape(Circle())
                 }
 
-                // Send / Waveform
                 Button(action: onSend) {
-                    if isGenerating {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(teal)
-                            .frame(width: 36, height: 36)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(text.isEmpty ? textMuted : .white)
-                            .frame(width: 30, height: 30)
-                            .background(
-                                Circle()
-                                    .fill(text.isEmpty ? Color(hex: "E8E7E3") : teal)
-                            )
-                    }
+                    Image(systemName: text.isEmpty || isGenerating ? "waveform" : "arrow.up")
+                        .font(.system(size: text.isEmpty || isGenerating ? 17 : 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(text.isEmpty || isGenerating ? voiceTeal : teal)
+                        .clipShape(Circle())
                 }
-                .disabled(text.isEmpty && !isGenerating)
-                .padding(.trailing, 4)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isGenerating)
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
         }
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(inputBg)
-                .shadow(color: Color.black.opacity(0.08), radius: 20, x: 0, y: 4)
+                .shadow(color: Color.black.opacity(0.08), radius: 22, x: 0, y: 8)
         )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10).onChanged { value in
+                if value.translation.height > 8 {
+                    hideKeyboard()
+                }
+            }
+        )
+        .sheet(isPresented: $showAttachments) {
+            AttachmentSheet(
+                attachments: $attachments
+            )
+            .presentationDetents([.height(260)])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+private struct AttachmentSheet: View {
+    @Binding var attachments: [Message.Attachment]
+    @Environment(\.dismiss) private var dismiss
+
+    private let sheetBg = Color(hex: "F2F1EE")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted = Color(hex: "8E8E93")
+
+    var body: some View {
+        ZStack {
+            sheetBg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Bilagor")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Spacer()
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(textMuted)
+                            .frame(width: 28, height: 28)
+                            .background(Color(hex: "E8E7E3"))
+                            .clipShape(Circle())
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 12)
+
+                VStack(spacing: 8) {
+                    Button {
+                        attachments.append(Message.Attachment(fileName: "Bild", fileType: .image))
+                        dismiss()
+                    } label: {
+                        attachmentRow(icon: "photo", title: "Bild")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        attachments.append(Message.Attachment(fileName: "Kamera", fileType: .image))
+                        dismiss()
+                    } label: {
+                        attachmentRow(icon: "camera", title: "Kamera")
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        attachments.append(Message.Attachment(fileName: "Fil", fileType: .document))
+                        dismiss()
+                    } label: {
+                        attachmentRow(icon: "doc", title: "Fil")
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+
+                if !attachments.isEmpty {
+                    Text("\(attachments.count) bilagor redo att skickas")
+                        .font(.system(size: 12))
+                        .foregroundColor(textMuted)
+                        .padding(.top, 14)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func attachmentRow(icon: String, title: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 17))
+                .foregroundColor(Color(hex: "555555"))
+                .frame(width: 28)
+            Text(title)
+                .font(.system(size: 16))
+                .foregroundColor(textPrimary)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+struct ModelIconView: View {
+    let model: AIModel
+    var size: CGFloat = 32
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(background)
+                .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
+                .frame(width: size, height: size)
+
+            if model.iconName == "applelogo" {
+                Image(systemName: "applelogo")
+                    .font(.system(size: size * 0.48, weight: .medium))
+                    .foregroundColor(.black)
+            } else {
+                ProviderLogoMark(kind: model.iconName, size: size * 0.70)
+                    .foregroundColor(foreground)
+            }
+        }
+        .accessibilityLabel(model.name)
+    }
+
+    private var background: Color {
+        switch model.iconName {
+        case "claude": return Color(hex: "F3E7DD")
+        case "gemini": return Color(hex: "E8F0FE")
+        case "chatgpt": return Color(hex: "E7F4F0")
+        case "deepseek": return Color(hex: "EAF0FF")
+        case "minimax": return Color(hex: "F6EAFE")
+        case "llama": return Color(hex: "FFF0E2")
+        case "kimi": return Color(hex: "ECEBFF")
+        case "grok": return Color(hex: "EEEEEE")
+        case "qwen": return Color(hex: "E8F5F5")
+        default: return Color(hex: "F2F1EE")
+        }
+    }
+
+    private var foreground: Color {
+        switch model.iconName {
+        case "claude": return Color(hex: "A55F3F")
+        case "gemini": return Color(hex: "4285F4")
+        case "chatgpt": return Color(hex: "10A37F")
+        case "deepseek": return Color(hex: "315DCA")
+        case "minimax": return Color(hex: "7A39B8")
+        case "llama": return Color(hex: "C56B20")
+        case "kimi": return Color(hex: "5856D6")
+        case "grok": return Color(hex: "111111")
+        case "qwen": return Color(hex: "2A7A7F")
+        default: return Color(hex: "1A1A1A")
+        }
+    }
+}
+
+private struct ProviderLogoMark: View {
+    let kind: String
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            switch kind {
+            case "chatgpt":
+                OpenAIKnotMark(size: size)
+            case "claude":
+                ClaudeSparkMark(size: size)
+            case "gemini":
+                GeminiMark(size: size)
+            case "deepseek":
+                DeepSeekMark(size: size)
+            case "qwen":
+                Image(systemName: "hexagon.fill")
+                    .font(.system(size: size * 0.84, weight: .semibold))
+                    .overlay(
+                        Text("Q")
+                            .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                    )
+            case "grok":
+                Text("𝕏")
+                    .font(.system(size: size * 0.78, weight: .semibold))
+            case "llama":
+                Text("∞")
+                    .font(.system(size: size * 0.86, weight: .semibold))
+            case "kimi":
+                Text("K")
+                    .font(.system(size: size * 0.68, weight: .bold, design: .rounded))
+            case "minimax":
+                Text("M")
+                    .font(.system(size: size * 0.64, weight: .black, design: .rounded))
+            default:
+                Image(systemName: "sparkles")
+                    .font(.system(size: size * 0.70, weight: .semibold))
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct OpenAIKnotMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<6, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .stroke(lineWidth: size * 0.075)
+                    .frame(width: size * 0.46, height: size * 0.24)
+                    .offset(y: -size * 0.18)
+                    .rotationEffect(.degrees(Double(index) * 60))
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct ClaudeSparkMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<8, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .frame(width: size * 0.10, height: index.isMultiple(of: 2) ? size * 0.52 : size * 0.34)
+                    .rotationEffect(.degrees(Double(index) * 45))
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct GeminiMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "sparkle")
+            .font(.system(size: size * 0.82, weight: .semibold))
+            .foregroundStyle(
+                LinearGradient(
+                    colors: [Color(hex: "4285F4"), Color(hex: "A142F4"), Color(hex: "34A853")],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+    }
+}
+
+private struct DeepSeekMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "drop.fill")
+                .font(.system(size: size * 0.72, weight: .semibold))
+                .rotationEffect(.degrees(-90))
+            Circle()
+                .fill(Color.white.opacity(0.9))
+                .frame(width: size * 0.18, height: size * 0.18)
+                .offset(x: size * 0.14, y: -size * 0.07)
+        }
     }
 }
 
@@ -102,6 +371,7 @@ struct ChatInputBar: View {
     ChatInputBar(
         text: .constant(""),
         selectedModel: .constant(AIModel.defaultModel),
+        attachments: .constant([]),
         isGenerating: false,
         showModelSelector: .constant(false),
         showVoiceMode: .constant(false),

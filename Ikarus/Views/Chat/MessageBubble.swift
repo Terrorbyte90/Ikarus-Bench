@@ -2,6 +2,9 @@ import SwiftUI
 
 struct MessageBubble: View {
     let message: Message
+    @State private var showAttachmentList = false
+    @State private var copiedMessage = false
+    @State private var copiedCode = false
 
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
@@ -29,23 +32,12 @@ struct MessageBubble: View {
                 assistantMessage
             }
 
-            // Attachments
-            if let attachments = message.attachments, !attachments.isEmpty {
-                attachmentsRow(attachments)
-            }
-
             // Model badge
             if let modelId = message.modelUsed, message.role == .assistant {
-                HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10))
-                        .foregroundColor(teal)
-                    Text(AIModel.allModels.first { $0.id == modelId }?.name ?? modelId)
-                        .font(.system(size: 11))
-                        .foregroundColor(textFaint)
-                }
+                responseToolbar(modelId: modelId)
             }
         }
+        .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
     }
 
     // MARK: - User message (pill with teal bg)
@@ -53,13 +45,26 @@ struct MessageBubble: View {
     private var userMessage: some View {
         HStack {
             Spacer(minLength: 60)
-            Text(message.content)
-                .font(.system(size: 16))
-                .foregroundColor(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(teal)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            VStack(alignment: .trailing, spacing: 8) {
+                if !message.content.isEmpty {
+                    Text(message.content)
+                        .font(.system(size: 16))
+                        .foregroundColor(textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let attachments = message.attachments, !attachments.isEmpty {
+                    attachmentPill(attachments)
+                    if showAttachmentList {
+                        attachmentDropdown(attachments)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(Color(hex: "F2F1EE"))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
@@ -84,12 +89,8 @@ struct MessageBubble: View {
                 ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in
                     switch part {
                     case .text(let t):
-                        if !t.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Text(t)
-                                .font(.system(size: 16))
-                                .foregroundColor(textPrimary)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                        ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
+                            markdownBlock(block)
                         }
                     case .code(let code, let lang):
                         codeBlock(code, language: lang)
@@ -108,11 +109,15 @@ struct MessageBubble: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundColor(textMuted)
                 Spacer()
-                Button(action: { UIPasteboard.general.string = code }) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 13))
-                        .foregroundColor(textMuted)
+                Button {
+                    copyToPasteboard(code)
+                    copiedCode = true
+                } label: {
+                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: copiedCode ? .semibold : .regular))
+                        .foregroundColor(copiedCode ? teal : textMuted)
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -134,6 +139,13 @@ struct MessageBubble: View {
     enum ContentPart {
         case text(String)
         case code(String, String?)
+    }
+
+    enum MarkdownBlock {
+        case heading(String, Int)
+        case bullet(String, Int)
+        case ordered(String, String)
+        case paragraph(String)
     }
 
     private func parseContent(_ content: String) -> [ContentPart] {
@@ -175,6 +187,190 @@ struct MessageBubble: View {
         return parts
     }
 
+    private func markdownText(_ text: String) -> AttributedString {
+        var result = AttributedString()
+        var remaining = text[...]
+
+        while let start = remaining.firstIndex(of: "`") {
+            let prefix = String(remaining[..<start])
+            result += parsedInline(prefix)
+
+            let afterStart = remaining.index(after: start)
+            guard let end = remaining[afterStart...].firstIndex(of: "`") else {
+                result += parsedInline(String(remaining[start...]))
+                return result
+            }
+
+            var code = AttributedString(String(remaining[afterStart..<end]))
+            code.font = .system(size: 14, design: .monospaced)
+            code.foregroundColor = Color(hex: "333333")
+            code.backgroundColor = Color(hex: "F0EFEB")
+            result += code
+            remaining = remaining[remaining.index(after: end)...]
+        }
+
+        result += parsedInline(String(remaining))
+        return result
+    }
+
+    private func parsedInline(_ text: String) -> AttributedString {
+        var parsed = (try? AttributedString(
+            markdown: text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+        parsed.foregroundColor = textPrimary
+        return parsed
+    }
+
+    private func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
+        var blocks: [MarkdownBlock] = []
+        var paragraph: [String] = []
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            blocks.append(.paragraph(paragraph.joined(separator: "\n")))
+            paragraph.removeAll()
+        }
+
+        for rawLine in text.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                flushParagraph()
+            } else if rawLine.hasPrefix("  - ") || rawLine.hasPrefix("  * ") {
+                flushParagraph()
+                blocks.append(.bullet(String(rawLine.dropFirst(4)), 1))
+            } else if line.hasPrefix("### ") {
+                flushParagraph()
+                blocks.append(.heading(String(line.dropFirst(4)), 3))
+            } else if line.hasPrefix("## ") {
+                flushParagraph()
+                blocks.append(.heading(String(line.dropFirst(3)), 2))
+            } else if line.hasPrefix("# ") {
+                flushParagraph()
+                blocks.append(.heading(String(line.dropFirst(2)), 2))
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                flushParagraph()
+                blocks.append(.bullet(String(line.dropFirst(2)), 0))
+            } else if let dot = line.firstIndex(of: "."),
+                      line[..<dot].allSatisfy({ $0.isNumber }),
+                      line.distance(from: line.startIndex, to: dot) <= 2 {
+                flushParagraph()
+                let marker = String(line[...dot])
+                let body = line[line.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+                blocks.append(.ordered(marker, body))
+            } else {
+                paragraph.append(rawLine)
+            }
+        }
+
+        flushParagraph()
+        return blocks
+    }
+
+    @ViewBuilder
+    private func markdownBlock(_ block: MarkdownBlock) -> some View {
+        switch block {
+        case .heading(let text, let level):
+            Text(markdownText(text))
+                .font(.system(size: level == 2 ? 17 : 16, weight: level == 2 ? .bold : .semibold))
+                .foregroundColor(textPrimary)
+                .padding(.top, level == 2 ? 12 : 6)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        case .bullet(let text, let level):
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text(level == 0 ? "•" : "◦")
+                    .font(.system(size: level == 0 ? 16 : 14, weight: .medium))
+                    .foregroundColor(textPrimary)
+                    .frame(width: 10, alignment: .center)
+                Text(markdownText(text))
+                    .font(.system(size: 16))
+                    .foregroundColor(textPrimary)
+                    .lineSpacing(7)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(level) * 18)
+            .padding(.vertical, 1)
+        case .ordered(let marker, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(marker)
+                    .font(.system(size: 16))
+                    .foregroundColor(textPrimary)
+                    .frame(width: 22, alignment: .trailing)
+                Text(markdownText(text))
+                    .font(.system(size: 16))
+                    .foregroundColor(textPrimary)
+                    .lineSpacing(7)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .paragraph(let text):
+            Text(markdownText(text))
+                .font(.system(size: 16))
+                .foregroundColor(textPrimary)
+                .lineSpacing(8)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func responseToolbar(modelId: String) -> some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10))
+                    .foregroundColor(teal)
+                Text(AIModel.allModels.first { $0.id == modelId }?.name ?? modelId)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(textFaint)
+            }
+
+            Spacer()
+
+            Button {
+                shareMessage()
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                copyToPasteboard(message.content)
+                copiedMessage = true
+            } label: {
+                Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
+                    .foregroundColor(copiedMessage ? teal : textFaint)
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.system(size: 14))
+        .foregroundColor(textFaint)
+        .padding(.top, 2)
+    }
+
+    private func copyToPasteboard(_ value: String) {
+        UIPasteboard.general.string = value
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            copiedMessage = false
+            copiedCode = false
+        }
+    }
+
+    private func shareMessage() {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            copyToPasteboard(message.content)
+            return
+        }
+
+        let controller = UIActivityViewController(activityItems: [message.content], applicationActivities: nil)
+        root.present(controller, animated: true)
+    }
+
     // MARK: - Sources
 
     private func sourcesView(_ sources: [Message.Source]) -> some View {
@@ -213,28 +409,55 @@ struct MessageBubble: View {
 
     // MARK: - Attachments
 
-    private func attachmentsRow(_ attachments: [Message.Attachment]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(attachments) { att in
-                    VStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color(hex: "E8E7E3"))
-                            .frame(width: 56, height: 56)
-                            .overlay(
-                                Image(systemName: att.fileType.iconName)
-                                    .font(.system(size: 22))
-                                    .foregroundColor(textMuted)
-                            )
-                        Text(att.fileName)
-                            .font(.system(size: 10))
-                            .foregroundColor(textMuted)
-                            .lineLimit(1)
-                            .frame(width: 56)
-                    }
+    private func attachmentPill(_ attachments: [Message.Attachment]) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) {
+                showAttachmentList.toggle()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 13))
+                Text("\(attachments.count) bilagor")
+                    .font(.system(size: 14))
+                Image(systemName: showAttachmentList ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundColor(Color(hex: "333333"))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Color(hex: "EFEFED"))
+            .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func attachmentDropdown(_ attachments: [Message.Attachment]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(attachments) { att in
+                HStack(spacing: 10) {
+                    Image(systemName: att.fileType.iconName)
+                        .font(.system(size: 16))
+                        .foregroundColor(Color(hex: "555555"))
+                        .frame(width: 20)
+                    Text(att.fileName)
+                        .font(.system(size: 14))
+                        .foregroundColor(textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                if att.id != attachments.last?.id {
+                    Divider().background(Color.black.opacity(0.06))
                 }
             }
         }
+        .frame(maxWidth: 280)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
     }
 }
 

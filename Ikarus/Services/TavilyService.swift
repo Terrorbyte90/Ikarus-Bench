@@ -10,8 +10,13 @@ class TavilyService: ObservableObject {
     }
     
     private init() {}
+
+    var isConfigured: Bool {
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     
-    func search(query: String, maxResults: Int = 5) async throws -> [TavilyResult] {
+    func search(query: String, maxResults: Int = 5, topic: String = "general", days: Int? = nil) async throws -> TavilyResponse {
+        guard isConfigured else { throw TavilyError.missingAPIKey }
         guard let url = URL(string: baseURL) else {
             throw TavilyError.invalidURL
         }
@@ -20,47 +25,121 @@ class TavilyService: ObservableObject {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
-        let body: [String: Any] = [
-            "api_key": apiKey,
+        var body: [String: Any] = [
             "query": query,
             "max_results": maxResults,
-            "include_answer": true,
+            "topic": topic,
+            "search_depth": "advanced",
+            "include_answer": "basic",
+            "include_raw_content": "markdown",
+            "include_images": true,
+            "include_image_descriptions": true,
+            "include_favicon": true,
             "include_domains": [],
             "exclude_domains": []
         ]
-        
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw TavilyError.requestFailed
+        if let days {
+            body["days"] = days
+            body["time_range"] = days <= 1 ? "day" : "week"
         }
         
-        let decoded = try JSONDecoder().decode(TavilyResponse.self, from: data)
-        return decoded.results
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw TavilyError.requestFailed((response as? HTTPURLResponse)?.statusCode ?? -1, body)
+        }
+        
+        return try JSONDecoder().decode(TavilyResponse.self, from: data)
     }
     
     func searchForNews(query: String, category: String) async throws -> [TavilyResult] {
-        let fullQuery = "\(category) \(query) senaste nyheterna"
-        return try await search(query: fullQuery, maxResults: 8)
+        let fullQuery = "\(categoryQuery(category)) \(query) senaste nyheterna Sverige internationellt"
+        return try await search(query: fullQuery, maxResults: 8, topic: "news", days: 7).results
+    }
+
+    private func categoryQuery(_ category: String) -> String {
+        switch category.lowercased() {
+        case "för dig", "toppnyheter":
+            return "viktiga toppnyheter teknik ekonomi kultur sport vetenskap"
+        case "tech & science":
+            return "teknik AI vetenskap forskning startups Apple OpenAI"
+        case "business":
+            return "ekonomi börsen företag finans räntor marknad"
+        case "lifestyle":
+            return "livsstil hälsa resor mat design"
+        case "entertainment":
+            return "film musik tv spel underhållning"
+        case "arts & culture":
+            return "kultur konst litteratur museum scen"
+        case "sports":
+            return "sport fotboll hockey tennis resultat"
+        default:
+            return category
+        }
     }
 }
 
 struct TavilyResponse: Codable {
     let results: [TavilyResult]
     let answer: String?
+    let images: [TavilyImage]?
 }
 
 struct TavilyResult: Codable {
     let title: String
     let url: String
     let content: String
+    let rawContent: String?
     let score: Double?
     let publishedDate: String?
+    let images: [TavilyImage]?
+    let favicon: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case url
+        case content
+        case rawContent = "raw_content"
+        case score
+        case publishedDate = "published_date"
+        case images
+        case favicon
+    }
+
+    var bestImageURL: String? {
+        images?.first?.url
+    }
+
+    var bestContent: String {
+        let raw = rawContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? content : raw
+    }
 }
 
-enum TavilyError: Error {
+struct TavilyImage: Codable {
+    let url: String
+    let description: String?
+}
+
+enum TavilyError: LocalizedError {
+    case missingAPIKey
     case invalidURL
-    case requestFailed
+    case requestFailed(Int, String)
     case decodingError
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey:
+            return "Tavily API-nyckel saknas. Lägg in den i Inställningar."
+        case .invalidURL:
+            return "Tavily URL är ogiltig."
+        case .requestFailed(let status, let body):
+            return "Tavily svarade med \(status): \(body)"
+        case .decodingError:
+            return "Kunde inte tolka Tavily-svaret."
+        }
+    }
 }

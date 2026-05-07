@@ -60,10 +60,10 @@ final class AgentRouter: ObservableObject {
     func quickRoute(for input: String) -> AgentType {
         let lower = input.lowercased()
 
-        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "exception", "nil", "stack trace", "segfault"]
-        let codeKeywords    = ["skriv", "implementera", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor"]
-        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram"]
-        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter"]
+        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "hänger", "häng", "exception", "nil", "stack trace", "segfault", "warning", "compile", "build failed", "test fail"]
+        let codeKeywords    = ["skriv", "implementera", "fixa", "ändra", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor", "lägg till", "ta bort"]
+        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram", "systemdesign"]
+        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter", "checklista"]
 
         if debugKeywords.contains(where: { lower.contains($0) })   { return .debug }
         if archKeywords.contains(where: { lower.contains($0) })    { return .architect }

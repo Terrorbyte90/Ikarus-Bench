@@ -71,7 +71,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         AIModel(
             id: "gemini-3.1-pro",
             name: "Gemini 3.1 Pro",
-            openRouterSlug: "google/gemini-3.1-pro",
+            openRouterSlug: "google/gemini-3.1-pro-preview",
             subtitle: "Google · Avancerad resonemang",
             inputPricePerMillion: 1.25,
             outputPricePerMillion: 5.00,
@@ -84,7 +84,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         AIModel(
             id: "gemini-3.1-flash",
             name: "Gemini 3.1 Flash",
-            openRouterSlug: "google/gemini-3.1-flash",
+            openRouterSlug: "google/gemini-3.1-flash-lite-preview",
             subtitle: "Google · Snabb och effektiv",
             inputPricePerMillion: 0.30,
             outputPricePerMillion: 1.20,
@@ -175,7 +175,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         AIModel(
             id: "minimax-2.7",
             name: "MiniMax 2.7",
-            openRouterSlug: "minimax/minimax-2.7",
+            openRouterSlug: "minimax/minimax-m2.7",
             subtitle: "MiniMax · Hög prestanda",
             inputPricePerMillion: 0.30,
             outputPricePerMillion: 1.00,
@@ -214,7 +214,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         AIModel(
             id: "kimi-k2.6",
             name: "Kimi K2.6",
-            openRouterSlug: "moonshot/kimi-k2.6",
+            openRouterSlug: "moonshotai/kimi-k2.6",
             subtitle: "Moonshot · Lång kontext",
             inputPricePerMillion: 0.50,
             outputPricePerMillion: 2.00,
@@ -227,7 +227,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         AIModel(
             id: "grok-4.1-fast",
             name: "Grok 4.1 Fast",
-            openRouterSlug: "xai/grok-4.1-fast",
+            openRouterSlug: "x-ai/grok-4.1-fast",
             subtitle: "xAI · Snabb och direkt",
             inputPricePerMillion: 0.50,
             outputPricePerMillion: 2.00,

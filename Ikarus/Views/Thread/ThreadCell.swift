@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ThreadCell: View {
-    let thread: Thread
+    let thread: ConversationThread
     var onDelete: (() -> Void)? = nil
 
     private let teal = Color(hex: "2A7A7F")
@@ -11,57 +11,53 @@ struct ThreadCell: View {
     private let divider = Color.black.opacity(0.07)
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            // Icon
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(thread.isCodeThread ? teal.opacity(0.12) : Color(hex: "F2F1EE"))
-                    .frame(width: 40, height: 40)
-                Image(systemName: thread.isCodeThread ? "chevron.left.forwardslash.chevron.right" : "bubble.left")
-                    .font(.system(size: 16))
-                    .foregroundColor(thread.isCodeThread ? teal : Color(hex: "8E8E93"))
-            }
-
-            // Text
+        HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(thread.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(textPrimary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    Text(thread.timeAgoDisplay)
-                        .font(.system(size: 12))
-                        .foregroundColor(textFaint)
-                }
+                Text(thread.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(textPrimary)
+                    .lineLimit(2)
+                    .lineSpacing(2)
 
                 Text(thread.preview)
-                    .font(.system(size: 13))
-                    .foregroundColor(textMuted)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(hex: "555555"))
                     .lineLimit(2)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
 
-                // Badges
-                if thread.isCodeThread || thread.hasDeepResearch || thread.repoName != nil {
-                    HStack(spacing: 6) {
-                        if thread.isCodeThread {
-                            threadBadge("Code", color: teal)
-                        }
-                        if thread.hasDeepResearch {
-                            threadBadge("Deep Research", color: Color(hex: "7A5AF8"))
-                        }
-                        if let repo = thread.repoName {
-                            threadBadge(repo, color: Color(hex: "8E8E93"))
-                        }
+                HStack(spacing: 14) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 12))
+                        Text(thread.timeAgoDisplay)
+                            .font(.system(size: 13))
                     }
-                    .padding(.top, 2)
+                    .foregroundColor(textMuted)
+
+                    if thread.hasDeepResearch {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11))
+                            Text("Djupgående Forskning")
+                                .font(.system(size: 12))
+                        }
+                        .foregroundColor(teal)
+                    }
                 }
+                .padding(.top, 3)
             }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18))
+                .foregroundColor(textMuted)
+                .frame(width: 36, height: 36)
+                .offset(y: -4)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
         .background(Color.white)
         .contentShape(Rectangle())
     }
@@ -79,13 +75,13 @@ struct ThreadCell: View {
 
 #Preview {
     VStack(spacing: 0) {
-        ThreadCell(thread: Thread(
+        ThreadCell(thread: ConversationThread(
             title: "SwiftUI animation med spring",
             preview: "Hur använder man .spring() korrekt i SwiftUI för att få en smidig bounce-effekt?",
             isCodeThread: false
         ))
         Divider().padding(.leading, 70)
-        ThreadCell(thread: Thread(
+        ThreadCell(thread: ConversationThread(
             title: "Refaktorera ChatView",
             preview: "Dela upp ChatView i mindre komponenter och lägg logiken i en ViewModel.",
             isCodeThread: true,

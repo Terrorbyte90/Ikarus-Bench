@@ -96,7 +96,7 @@ struct OnboardingView: View {
                         .font(.system(size: 34, weight: .bold))
                         .foregroundColor(textPrimary)
 
-                    Text("Din intelligenta assistent.\nAltid med dig.")
+                    Text("Din intelligenta assistent.\nAlltid med dig.")
                         .font(.system(size: 17))
                         .foregroundColor(textMuted)
                         .multilineTextAlignment(.center)

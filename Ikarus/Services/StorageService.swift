@@ -11,7 +11,7 @@ class StorageService: ObservableObject {
     private let memoriesKey = "ikarus_memories"
 
     @Published var settings: AppSettings = .default
-    @Published var threads: [Thread] = []
+    @Published var threads: [ConversationThread] = []
     @Published var memories: [MemoryItem] = []
 
     private init() {
@@ -38,7 +38,6 @@ class StorageService: ObservableObject {
         }
     }
 
-    /// Generisk helper — används av SettingsView
     func updateSetting<T>(_ keyPath: WritableKeyPath<AppSettings, T>, value: T) {
         settings[keyPath: keyPath] = value
         saveSettings()
@@ -68,7 +67,7 @@ class StorageService: ObservableObject {
 
     func loadThreads() {
         if let data = userDefaults.data(forKey: threadsKey),
-           let decoded = try? JSONDecoder().decode([Thread].self, from: data) {
+           let decoded = try? JSONDecoder().decode([ConversationThread].self, from: data) {
             threads = decoded
         }
     }
@@ -79,19 +78,19 @@ class StorageService: ObservableObject {
         }
     }
 
-    func addThread(_ thread: Thread) {
+    func addThread(_ thread: ConversationThread) {
         threads.insert(thread, at: 0)
         saveThreads()
     }
 
-    func updateThread(_ thread: Thread) {
+    func updateThread(_ thread: ConversationThread) {
         if let index = threads.firstIndex(where: { $0.id == thread.id }) {
             threads[index] = thread
             saveThreads()
         }
     }
 
-    func deleteThread(_ thread: Thread) {
+    func deleteThread(_ thread: ConversationThread) {
         threads.removeAll { $0.id == thread.id }
         saveThreads()
     }

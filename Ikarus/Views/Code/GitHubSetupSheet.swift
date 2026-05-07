@@ -6,12 +6,16 @@ import SwiftUI
 struct GitHubSetupSheet: View {
     @Environment(\.dismiss) var dismiss
     @StateObject private var storage = StorageService.shared
+    @StateObject private var github = GitHubService.shared
 
     @State private var repoQuery: String = ""
     @State private var isSearching: Bool = false
     @State private var searchResults: [GitHubRepo] = []
     @State private var connectedRepos: [GitHubRepo] = []
     @State private var selectedRepo: GitHubRepo? = nil
+    @State private var branchPickerRepo: GitHubRepo?
+    @State private var branchOptions: [String] = []
+    @State private var showBranchPicker = false
     @State private var errorMessage: String? = nil
     @State private var showConnectedAlert = false
 
@@ -89,6 +93,29 @@ struct GitHubSetupSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
+        .task {
+            do {
+                try await github.validateToken()
+                connectedRepos = try await github.fetchRepos()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        .confirmationDialog(
+            branchPickerRepo?.fullName ?? "Välj branch",
+            isPresented: $showBranchPicker,
+            titleVisibility: .visible
+        ) {
+            ForEach(branchOptions, id: \.self) { branch in
+                Button(branch) {
+                    guard var repo = branchPickerRepo else { return }
+                    repo.selectedBranch = branch
+                    github.selectRepo(repo, branch: branch)
+                    updateConnectedRepo(repo)
+                }
+            }
+            Button("Avbryt", role: .cancel) {}
+        }
     }
 
     // MARK: - Handle
@@ -178,16 +205,28 @@ struct GitHubSetupSheet: View {
                         .font(.system(size: 10))
                     Text(repo.selectedBranch ?? repo.defaultBranch)
                         .font(.system(size: 12))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
                 }
                 .foregroundColor(textFaint)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    loadBranches(for: repo)
+                }
             }
 
             Spacer()
 
             if connected {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(teal)
-                    .font(.system(size: 18))
+                Button(github.currentRepo?.id == repo.id ? "Branch" : "Välj") {
+                    connectRepo(repo)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(github.currentRepo?.id == repo.id ? teal : .white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(github.currentRepo?.id == repo.id ? teal.opacity(0.10) : teal)
+                .clipShape(Capsule())
             } else {
                 Button("Anslut") {
                     connectRepo(repo)
@@ -202,6 +241,10 @@ struct GitHubSetupSheet: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            connectRepo(repo)
+        }
     }
 
     // MARK: - Empty State
@@ -240,22 +283,52 @@ struct GitHubSetupSheet: View {
         guard !repoQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         isSearching = true
         errorMessage = nil
-        // Simulerar sökresultat — kopplas till GitHubService i produktion
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            isSearching = false
-            searchResults = [
-                GitHubRepo(id: 1, name: repoQuery, fullName: "demo/\(repoQuery)",
-                           htmlUrl: "https://github.com/demo/\(repoQuery)",
-                           defaultBranch: "main", isPrivate: false)
-            ]
+
+        Task {
+            do {
+                searchResults = try await github.searchRepos(query: repoQuery)
+                isSearching = false
+            } catch {
+                errorMessage = error.localizedDescription
+                searchResults = []
+                isSearching = false
+            }
         }
     }
 
     private func connectRepo(_ repo: GitHubRepo) {
-        var updated = repo
-        updated.selectedBranch = repo.defaultBranch
-        connectedRepos.append(updated)
-        searchResults.removeAll { $0.id == repo.id }
+        Task {
+            do {
+                let branches = try await github.fetchBranches(for: repo)
+                var updated = repo
+                updated.selectedBranch = repo.selectedBranch ?? branches.first(where: { $0 == repo.defaultBranch }) ?? branches.first ?? repo.defaultBranch
+                github.selectRepo(updated, branch: updated.selectedBranch)
+                updateConnectedRepo(updated)
+                searchResults.removeAll { $0.id == repo.id }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadBranches(for repo: GitHubRepo) {
+        Task {
+            do {
+                branchPickerRepo = repo
+                branchOptions = try await github.fetchBranches(for: repo)
+                showBranchPicker = true
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func updateConnectedRepo(_ repo: GitHubRepo) {
+        if let index = connectedRepos.firstIndex(where: { $0.id == repo.id }) {
+            connectedRepos[index] = repo
+        } else {
+            connectedRepos.append(repo)
+        }
     }
 }
 

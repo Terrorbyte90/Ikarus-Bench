@@ -3,10 +3,10 @@ import SwiftUI
 struct ThreadView: View {
     @StateObject private var storageService = StorageService.shared
     @State private var searchText = ""
-    @State private var selectedThread: Thread?
+    @State private var selectedThread: ConversationThread?
     @State private var showThreadDetail = false
     
-    var filteredThreads: [Thread] {
+    var filteredThreads: [ConversationThread] {
         if searchText.isEmpty {
             return storageService.threads
         }
@@ -91,7 +91,7 @@ struct ThreadView: View {
         .listStyle(.plain)
     }
     
-    private func threadRow(_ thread: Thread) -> some View {
+    private func threadRow(_ thread: ConversationThread) -> some View {
         Button(action: {
             selectedThread = thread
             showThreadDetail = true

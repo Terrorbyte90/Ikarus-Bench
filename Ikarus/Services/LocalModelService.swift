@@ -6,21 +6,205 @@ class LocalModelService: ObservableObject {
     
     @Published var isModelLoaded: Bool = false
     @Published var isLoading: Bool = false
+    @Published var loadedModelId: String?
+    @Published var lastError: String?
     
     private init() {}
     
-    func loadModel() async {
+    func loadModel(_ modelId: String = "qwen1.7b") async {
+        let canonicalModelId = canonicalLocalModelId(modelId)
+        guard !isLoading else { return }
+        if isModelLoaded, canonicalLocalModelId(loadedModelId ?? "") == canonicalModelId { return }
         isLoading = true
-        // Simulate loading Qwen1.7B model
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        isModelLoaded = true
+        lastError = nil
+
+        if canonicalModelId == "apple-on-device" {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            loadedModelId = canonicalModelId
+            isModelLoaded = true
+            isLoading = false
+            return
+        }
+
+        let session = LocalModelSessionStore.shared.session(for: canonicalModelId)
+        await session.loadModel()
+        loadedModelId = canonicalModelId
+        if case .loaded = session.status {
+            isModelLoaded = true
+        } else if case .error(let message) = session.status {
+            isModelLoaded = false
+            lastError = message
+        } else {
+            isModelLoaded = false
+        }
         isLoading = false
     }
     
-    func generateResponse(prompt: String, maxTokens: Int = 512) async -> String {
-        // In production, this would use CoreML/MLModel to run Qwen1.7B
-        // For now, return a placeholder
-        return "Qwen1.7B svar: \(prompt.prefix(50))..."
+    func generateResponse(prompt: String, modelId: String = "qwen1.7b", maxTokens: Int = 512) async -> String {
+        let result = await generateResponseWithThinking(prompt: prompt, modelId: modelId, maxTokens: maxTokens)
+        return result.content
+    }
+
+    func generateResponseWithThinking(prompt: String, modelId: String = "qwen1.7b", maxTokens: Int = 512) async -> LocalGeneratedResponse {
+        let canonicalModelId = canonicalLocalModelId(modelId)
+        await loadModel(canonicalModelId)
+
+        switch canonicalModelId {
+        case "apple-on-device":
+            return await appleOnDeviceResponse(prompt: prompt)
+        default:
+            return await qwenResponse(prompt: prompt, modelId: canonicalModelId, maxTokens: maxTokens)
+        }
+    }
+
+    func streamResponseWithThinking(
+        prompt: String,
+        modelId: String = "qwen1.7b",
+        maxTokens: Int = 512,
+        onUpdate: @escaping @MainActor (LocalGeneratedResponse) -> Void
+    ) async -> LocalGeneratedResponse {
+        let canonicalModelId = canonicalLocalModelId(modelId)
+        await loadModel(canonicalModelId)
+
+        switch canonicalModelId {
+        case "apple-on-device":
+            let response = await appleOnDeviceResponse(prompt: prompt)
+            onUpdate(response)
+            return response
+        default:
+            return await qwenStreamingResponse(
+                prompt: prompt,
+                modelId: canonicalModelId,
+                maxTokens: maxTokens,
+                onUpdate: onUpdate
+            )
+        }
+    }
+
+    private func qwenResponse(prompt: String, modelId: String, maxTokens: Int) async -> LocalGeneratedResponse {
+        let session = LocalModelSessionStore.shared.session(for: modelId)
+        if case .loaded = session.status {
+            do {
+                let formattedPrompt = qwenFormattedPrompt(prompt)
+                let effectiveMaxTokens = effectiveMaxTokens(for: prompt, requested: maxTokens)
+
+                let response = try await session.generate(
+                    prompt: formattedPrompt,
+                    config: qwenSamplingConfig(modelId: modelId, maxTokens: effectiveMaxTokens),
+                    onToken: { _ in }
+                )
+                let parsed = LocalResponseSanitizer.parse(response)
+                if !parsed.content.isEmpty {
+                    return parsed
+                }
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+
+        return LocalGeneratedResponse(content: """
+        Jag försökte köra **Qwen1.7B** lokalt, men lokal inferens kunde inte starta.
+
+        `\(lastError ?? "Okänt lokalt modellfel")`
+        """, thinkingSteps: [])
+    }
+
+    private func qwenStreamingResponse(
+        prompt: String,
+        modelId: String,
+        maxTokens: Int,
+        onUpdate: @escaping @MainActor (LocalGeneratedResponse) -> Void
+    ) async -> LocalGeneratedResponse {
+        let session = LocalModelSessionStore.shared.session(for: modelId)
+        guard case .loaded = session.status else {
+            return await qwenResponse(prompt: prompt, modelId: modelId, maxTokens: maxTokens)
+        }
+
+        do {
+            let formattedPrompt = qwenFormattedPrompt(prompt)
+            let effectiveMaxTokens = effectiveMaxTokens(for: prompt, requested: maxTokens)
+            let lock = NSLock()
+            var rawOutput = ""
+            var lastEmit = Date.distantPast
+
+            let response = try await session.generate(
+                prompt: formattedPrompt,
+                config: qwenSamplingConfig(modelId: modelId, maxTokens: effectiveMaxTokens),
+                onToken: { token in
+                    lock.lock()
+                    rawOutput += token
+                    let snapshot = rawOutput
+                    let shouldEmit = Date().timeIntervalSince(lastEmit) > 0.08 || token.contains("\n")
+                    if shouldEmit { lastEmit = Date() }
+                    lock.unlock()
+
+                    guard shouldEmit else { return }
+                    let parsed = LocalResponseSanitizer.parse(snapshot)
+                    Task { @MainActor in
+                        onUpdate(parsed)
+                    }
+                }
+            )
+
+            let parsed = LocalResponseSanitizer.parse(response)
+            onUpdate(parsed)
+            return parsed.content.isEmpty ? await qwenResponse(prompt: prompt, modelId: modelId, maxTokens: maxTokens) : parsed
+        } catch {
+            lastError = error.localizedDescription
+            return LocalGeneratedResponse(content: """
+            Jag försökte köra **Qwen1.7B** lokalt, men lokal inferens kunde inte starta.
+
+            `\(error.localizedDescription)`
+            """, thinkingSteps: [])
+        }
+    }
+
+    private func qwenFormattedPrompt(_ prompt: String) -> String {
+        """
+        <|im_start|>system
+        Du är Ikarus, en snabb, hjälpsam lokal AI-assistent.
+        Svara alltid på svenska om användaren inte uttryckligen ber om ett annat språk.
+        Du får tänka kort innan svaret. Lägg då endast resonemanget mellan <think> och </think>.
+        Efter </think> skriver du bara det synliga svaret till användaren.
+        Skriv markdown när det gör svaret tydligare: rubriker, listor, tabeller och kodblock.
+        Skriv aldrig rollnamn som User, Human eller Assistant, och hitta inte på nya användarfrågor.
+        <|im_end|>
+        <|im_start|>user
+        \(prompt)
+        <|im_end|>
+        <|im_start|>assistant
+        """
+    }
+
+    private func effectiveMaxTokens(for prompt: String, requested: Int) -> Int {
+        prompt.count < 120 ? min(requested, 220) : requested
+    }
+
+    private func qwenSamplingConfig(modelId: String, maxTokens: Int) -> SamplingConfig {
+        SamplingConfig(
+            temperature: 0.12,
+            topP: 0.82,
+            maxTokens: maxTokens,
+            contextSize: UInt32(LocalModelSession.contextSize(for: modelId))
+        )
+    }
+
+    private func canonicalLocalModelId(_ modelId: String) -> String {
+        modelId == "qwen3-1.7b-local" ? "qwen1.7b" : modelId
+    }
+
+    private func appleOnDeviceResponse(prompt: String) async -> LocalGeneratedResponse {
+        do {
+            let content = try await AppleOnDeviceModelService.generateResponse(prompt: prompt)
+            return LocalGeneratedResponse(content: content, thinkingSteps: [])
+        } catch {
+            lastError = error.localizedDescription
+            return LocalGeneratedResponse(content: """
+            Apple On-Device kunde inte starta på den här miljön.
+
+            `\(error.localizedDescription)`
+            """, thinkingSteps: [])
+        }
     }
     
     func indexRepo(files: [String]) async -> RepoSnapshot {

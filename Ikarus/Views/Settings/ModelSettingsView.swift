@@ -80,6 +80,26 @@ struct ModelSettingsView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
 
+                    // Discovery model sektion
+                    sectionHeader("Standardmodell för Discovery")
+                    VStack(spacing: 0) {
+                        ForEach(AIModel.allModels) { model in
+                            modelSelectionRow(
+                                model: model,
+                                isSelected: (storage.settings.discoveryModelId ?? "qwen1.7b") == model.id
+                            ) {
+                                storage.updateSetting(\.discoveryModelId, value: Optional(model.id))
+                            }
+                            if model.id != AIModel.allModels.last?.id {
+                                Divider().padding(.leading, 62)
+                            }
+                        }
+                    }
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+
                     // Code model sektion
                     sectionHeader("Standardmodell för kod")
                     VStack(spacing: 0) {

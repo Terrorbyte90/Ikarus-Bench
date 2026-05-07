@@ -4,6 +4,7 @@ struct APIKeyRow: View {
     let provider: String
     let icon: String
     let iconColor: Color
+    var keychainKey: String? = nil
     @Binding var apiKey: String
     @State private var isEditing = false
     @State private var isRevealed = false
@@ -104,6 +105,9 @@ struct APIKeyRow: View {
 
                     Button(action: {
                         apiKey = draft
+                        if let keychainKey {
+                            _ = KeychainService.shared.set(keychainKey, value: draft)
+                        }
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                             isEditing = false
                         }
@@ -119,6 +123,11 @@ struct APIKeyRow: View {
                     insertion: .opacity.combined(with: .move(edge: .top)),
                     removal: .opacity.combined(with: .move(edge: .top))
                 ))
+            }
+        }
+        .onAppear {
+            if let keychainKey, apiKey.isEmpty {
+                apiKey = KeychainService.shared.get(keychainKey) ?? ""
             }
         }
     }

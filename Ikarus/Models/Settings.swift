@@ -3,6 +3,7 @@ import SwiftUI
 struct AppSettings: Codable {
     var selectedModelId: String
     var codeModelId: String
+    var discoveryModelId: String?
     var imageGenModelId: String
     var videoGenModelId: String
     var theme: AppTheme
@@ -44,6 +45,7 @@ struct AppSettings: Codable {
         AppSettings(
             selectedModelId: "qwen1.7b",
             codeModelId: "qwen3.6-plus",
+            discoveryModelId: "qwen1.7b",
             imageGenModelId: "gemini-3.1-pro",
             videoGenModelId: "gemini-3.1-pro",
             theme: .system,
