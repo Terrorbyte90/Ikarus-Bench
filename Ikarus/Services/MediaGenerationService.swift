@@ -96,7 +96,7 @@ final class MediaGenerationService: ObservableObject {
 
     func generateVideo(prompt: String, model: AIModel, duration: Int, resolution: String, aspectRatio: String) async {
         let request = model.validVideoRequest(duration: duration, resolution: resolution, aspectRatio: aspectRatio)
-        let estimatedCost = (model.mediaUnitPrice ?? 0) * Double(request.duration)
+        let estimatedCost = model.estimatedVideoCost(duration: request.duration, resolution: request.resolution, generateAudio: true)
         let item = MediaGenerationItem(kind: .video, prompt: prompt, modelId: model.id, cost: estimatedCost)
         items.insert(item, at: 0)
         isGenerating = true

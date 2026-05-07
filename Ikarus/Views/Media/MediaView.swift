@@ -14,6 +14,7 @@ struct MediaView: View {
     @State private var imageSize = "1K"
     @State private var videoResolution = "720p"
     @State private var videoDuration = 4
+    @State private var keyboardHeight: CGFloat = 0
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -23,19 +24,23 @@ struct MediaView: View {
     private let textFaint = Color(hex: "BCBCBE")
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            bg.ignoresSafeArea()
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                bg.ignoresSafeArea(.container)
 
-            VStack(spacing: 0) {
-                controls
-                gallery
+                VStack(spacing: 0) {
+                    controls
+                    gallery
+                }
+                .padding(.bottom, 128)
+                .contentShape(Rectangle())
+                .onTapGesture { hideKeyboard() }
+
+                composer
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, mediaInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
             }
-            .contentShape(Rectangle())
-            .onTapGesture { hideKeyboard() }
-
-            composer
-                .padding(.horizontal, 16)
-                .padding(.bottom, inputFocused ? 6 : 12)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .onAppear {
             imageModel = AIModel.model(by: storage.settings.imageGenModelId) ?? AIModel.imageGenerationModels.first!
@@ -63,6 +68,12 @@ struct MediaView: View {
                 normalizeVideoOptions(for: videoModel)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            updateKeyboardHeight(notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            updateKeyboardHeight(notification, forceHidden: true)
+        }
     }
 
     private var controls: some View {
@@ -85,7 +96,7 @@ struct MediaView: View {
                             Button(value) { aspectRatio = value }
                         }
                     } label: {
-                        chipLabel(title: aspectRatio, subtitle: "Format", icon: "rectangle.ratio")
+                        aspectRatioChip(aspectRatio)
                     }
 
                     if mode == .image {
@@ -303,8 +314,9 @@ struct MediaView: View {
         if mode == .image {
             return "Estimat \(currentModel.priceDisplay)"
         }
-        let cost = (currentModel.mediaUnitPrice ?? 0) * Double(videoDuration)
-        return String(format: "Estimat $%.4f för %ds", cost, videoDuration)
+        let request = videoModel.validVideoRequest(duration: videoDuration, resolution: videoResolution, aspectRatio: aspectRatio)
+        let dynamicCost = videoModel.estimatedVideoCost(duration: request.duration, resolution: request.resolution, generateAudio: true)
+        return String(format: "Estimat $%.4f för %ds", dynamicCost, request.duration)
     }
 
     private func generate() {
@@ -339,6 +351,67 @@ struct MediaView: View {
             return url
         }
         return URL(fileURLWithPath: value)
+    }
+
+    private func mediaInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
+        let base: CGFloat = inputFocused ? 6 : 12
+        guard keyboardHeight > 0 else { return base }
+        return max(0, keyboardHeight - safeAreaBottom) + 6
+    }
+
+    private func updateKeyboardHeight(_ notification: Notification, forceHidden: Bool = false) {
+        guard !forceHidden,
+              let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
+            withKeyboardAnimation(notification) { keyboardHeight = 0 }
+            return
+        }
+        let visibleHeight = max(0, UIScreen.main.bounds.height - frame.minY)
+        withKeyboardAnimation(notification) { keyboardHeight = visibleHeight }
+    }
+
+    private func withKeyboardAnimation(_ notification: Notification, updates: @escaping () -> Void) {
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        withAnimation(.easeOut(duration: duration), updates)
+    }
+
+    private func aspectRatioChip(_ value: String) -> some View {
+        HStack(spacing: 8) {
+            AspectRatioThumbnail(value: value, color: teal)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(textPrimary)
+                Text("Format")
+                    .font(.system(size: 10))
+                    .foregroundColor(textMuted)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .background(Color.white)
+        .clipShape(Capsule())
+    }
+}
+
+private struct AspectRatioThumbnail: View {
+    let value: String
+    let color: Color
+
+    private var ratio: CGFloat {
+        let parts = value.split(separator: ":").compactMap { Double($0) }
+        guard parts.count == 2, parts[1] > 0 else { return 1 }
+        return CGFloat(parts[0] / parts[1])
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .stroke(color.opacity(0.8), lineWidth: 1.4)
+            .background(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(color.opacity(0.10))
+            )
+            .aspectRatio(ratio, contentMode: .fit)
+            .frame(width: 28, height: 22)
     }
 }
 

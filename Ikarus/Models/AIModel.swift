@@ -38,6 +38,10 @@ struct AIModel: Identifiable, Hashable, Codable {
         switch openRouterSlug {
         case "google/veo-3.1-lite", "google/veo-3.1-fast", "google/veo-3.1":
             return [4, 6, 8]
+        case "kwaivgi/kling-v3.0-pro", "kwaivgi/kling-v3.0-std":
+            return Array(3...15)
+        case "bytedance/seedance-2.0-fast", "bytedance/seedance-2.0":
+            return Array(4...15)
         case "alibaba/wan-2.7":
             return [2, 3, 4, 5, 6, 7, 8, 9, 10]
         case "openai/sora-2-pro":
@@ -53,6 +57,12 @@ struct AIModel: Identifiable, Hashable, Codable {
             return ["720p", "1080p"]
         case "google/veo-3.1-fast", "google/veo-3.1":
             return ["720p", "1080p", "4K"]
+        case "kwaivgi/kling-v3.0-pro", "kwaivgi/kling-v3.0-std":
+            return ["720p"]
+        case "bytedance/seedance-2.0-fast":
+            return ["480p", "720p"]
+        case "bytedance/seedance-2.0":
+            return ["480p", "720p", "1080p"]
         case "alibaba/wan-2.7", "openai/sora-2-pro":
             return ["720p", "1080p"]
         default:
@@ -64,8 +74,42 @@ struct AIModel: Identifiable, Hashable, Codable {
         switch openRouterSlug {
         case "alibaba/wan-2.7":
             return ["16:9", "9:16", "1:1", "4:3", "3:4"]
+        case "kwaivgi/kling-v3.0-pro", "kwaivgi/kling-v3.0-std":
+            return ["16:9", "9:16", "1:1"]
+        case "bytedance/seedance-2.0-fast", "bytedance/seedance-2.0":
+            return ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "9:21"]
         default:
             return ["16:9", "9:16"]
+        }
+    }
+
+    func estimatedVideoCost(duration: Int, resolution: String, generateAudio: Bool = true) -> Double {
+        switch openRouterSlug {
+        case "google/veo-3.1-lite":
+            if resolution == "720p" { return Double(duration) * (generateAudio ? 0.05 : 0.03) }
+            return Double(duration) * (generateAudio ? 0.08 : 0.05)
+        case "google/veo-3.1-fast":
+            if resolution == "4K" { return Double(duration) * (generateAudio ? 0.30 : 0.25) }
+            if resolution == "720p" { return Double(duration) * (generateAudio ? 0.10 : 0.08) }
+            return Double(duration) * (generateAudio ? 0.12 : 0.10)
+        case "google/veo-3.1":
+            if resolution == "4K" { return Double(duration) * (generateAudio ? 0.60 : 0.40) }
+            return Double(duration) * (generateAudio ? 0.40 : 0.20)
+        case "openai/sora-2-pro":
+            return Double(duration) * (resolution == "720p" ? 0.30 : 0.50)
+        case "kwaivgi/kling-v3.0-pro":
+            return Double(duration) * (generateAudio ? 0.168 : 0.112)
+        case "kwaivgi/kling-v3.0-std":
+            return Double(duration) * (generateAudio ? 0.126 : 0.084)
+        case "alibaba/wan-2.7":
+            return Double(duration) * 0.10
+        case "bytedance/seedance-2.0-fast":
+            return Double(duration) * (resolution == "480p" ? 0.03 : 0.045)
+        case "bytedance/seedance-2.0":
+            let rate = resolution == "1080p" ? 0.08 : (resolution == "720p" ? 0.06 : 0.04)
+            return Double(duration) * rate
+        default:
+            return (mediaUnitPrice ?? 0) * Double(duration)
         }
     }
 
@@ -401,6 +445,38 @@ struct AIModel: Identifiable, Hashable, Codable {
             mediaKind: "video"
         ),
         AIModel(
+            id: "kwaivgi/kling-v3.0-std",
+            name: "Kling 3.0 Standard",
+            openRouterSlug: "kwaivgi/kling-v3.0-std",
+            subtitle: "Kuaishou · Prisvärd snabb video",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "sparkles",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.126,
+            mediaUnitLabel: "/sek med ljud",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "bytedance/seedance-2.0-fast",
+            name: "Seedance 2.0 Fast",
+            openRouterSlug: "bytedance/seedance-2.0-fast",
+            subtitle: "ByteDance · Snabb och flexibel",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "sparkles",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.045,
+            mediaUnitLabel: "/sek est.",
+            mediaKind: "video"
+        ),
+        AIModel(
             id: "google/veo-3.1-fast",
             name: "Veo 3.1 Fast",
             openRouterSlug: "google/veo-3.1-fast",
@@ -414,6 +490,22 @@ struct AIModel: Identifiable, Hashable, Codable {
             isLocal: false,
             mediaUnitPrice: 0.08,
             mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "kwaivgi/kling-v3.0-pro",
+            name: "Kling 3.0 Pro",
+            openRouterSlug: "kwaivgi/kling-v3.0-pro",
+            subtitle: "Kuaishou · Premium video",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "sparkles",
+            supportsThinking: false,
+            isPro: true,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.168,
+            mediaUnitLabel: "/sek med ljud",
             mediaKind: "video"
         ),
         AIModel(

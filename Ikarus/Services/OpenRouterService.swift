@@ -240,7 +240,8 @@ class OpenRouterService: ObservableObject {
             "model": model,
             "messages": messages.map { $0.toDict() },
             "temperature": temperature,
-            "stream": stream
+            "stream": stream,
+            "provider": ["sort": "latency"]
         ]
         if let maxTokens {
             body["max_tokens"] = maxTokens

@@ -22,6 +22,7 @@ struct CodeView: View {
     @State private var showBuildStatus: Bool = false
     @State private var githubError: String?
     @State private var keyboardHeight: CGFloat = 0
+    @State private var queuedPrompts: [String] = []
     @FocusState private var inputFocused: Bool
 
     private let teal        = Color(hex: "2A7A7F")
@@ -69,8 +70,16 @@ struct CodeView: View {
                 }
                 .padding(.bottom, codeInputReserveHeight)
 
-                codeInputAccessory
-                    .padding(.bottom, codeInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
+                VStack(spacing: 0) {
+                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                        if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
+                            selectedModel = model
+                        }
+                    }
+                    inputBar
+                }
+                .padding(.top, 4)
+                .padding(.bottom, codeInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
         }
@@ -104,25 +113,13 @@ struct CodeView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
     }
 
-    private var codeInputAccessory: some View {
-        VStack(spacing: 0) {
-            AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                    selectedModel = model
-                }
-            }
-            inputBar
-        }
-        .padding(.top, 4)
-        .padding(.bottom, inputFocused ? 2 : 8)
-    }
-
     private var codeInputReserveHeight: CGFloat {
-        inputFocused ? 148 : 160
+        inputFocused ? 142 : 156
     }
 
     private func codeInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
-        guard keyboardHeight > 0 else { return 0 }
+        let base: CGFloat = inputFocused ? 4 : 10
+        guard keyboardHeight > 0 else { return base }
         return max(0, keyboardHeight - safeAreaBottom) + 4
     }
 
@@ -132,19 +129,13 @@ struct CodeView: View {
             withKeyboardAnimation(notification) { keyboardHeight = 0 }
             return
         }
-
-        let screenHeight = UIScreen.main.bounds.height
-        let visibleHeight = max(0, screenHeight - frame.minY)
-        withKeyboardAnimation(notification) {
-            keyboardHeight = visibleHeight
-        }
+        let visibleHeight = max(0, UIScreen.main.bounds.height - frame.minY)
+        withKeyboardAnimation(notification) { keyboardHeight = visibleHeight }
     }
 
     private func withKeyboardAnimation(_ notification: Notification, updates: @escaping () -> Void) {
         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        withAnimation(.easeOut(duration: duration)) {
-            updates()
-        }
+        withAnimation(.easeOut(duration: duration), updates)
     }
 
     // MARK: - Nav Bar
@@ -216,7 +207,7 @@ struct CodeView: View {
 
             VStack(spacing: 8) {
                 codeSuggestion("Öppna senaste branch i GitHub repo")
-                codeSuggestion("Sammanfatta och föreslå nästa steg")
+                codeSuggestion("Sammanfatta ändringar och föreslå nästa steg")
                 codeSuggestion("Hitta buggar i SwiftUI-vyn")
             }
             .padding(.horizontal, 18)
@@ -372,6 +363,16 @@ struct CodeView: View {
 
                 Spacer()
 
+                if !queuedPrompts.isEmpty {
+                    Text("\(queuedPrompts.count) i kö")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(teal)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(teal.opacity(0.10))
+                        .clipShape(Capsule())
+                }
+
                 Button { showBuildStatus.toggle() } label: {
                     Image(systemName: buildStatusIcon)
                         .font(.system(size: 15))
@@ -386,10 +387,10 @@ struct CodeView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 32, height: 32)
-                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming ? Color(hex: "BCBCBE") : teal)
+                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(hex: "BCBCBE") : teal)
                         .clipShape(Circle())
                 }
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming)
+                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -436,7 +437,16 @@ struct CodeView: View {
     // MARK: - Actions
     private func sendMessage() {
         let prompt = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isStreaming else { return }
+        guard !prompt.isEmpty else { return }
+        inputText = ""
+        dismissKeyboard()
+        queuedPrompts.append(prompt)
+        processNextQueuedPrompt()
+    }
+
+    private func processNextQueuedPrompt() {
+        guard !isStreaming, !queuedPrompts.isEmpty else { return }
+        let prompt = queuedPrompts.removeFirst()
         let userMsg = Message(
             id: UUID().uuidString,
             role: .user,
@@ -444,8 +454,6 @@ struct CodeView: View {
             timestamp: Date()
         )
         withAnimation { messages.append(userMsg) }
-        inputText = ""
-        dismissKeyboard()
         isStreaming = true
 
         Task {
@@ -495,37 +503,23 @@ struct CodeView: View {
                     requestMessages.append(OpenRouterMessage(role: "user", content: prompt))
                     var streamedThinking = ""
                     var streamedContent = ""
-                    var pendingContent = ""
-                    var lastContentFlush = Date.distantPast
-                    var lastThinkingFlush = Date.distantPast
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
                         model: selectedModel.openRouterSlug,
+                        maxTokens: 900,
                         thinking: useThinking,
                         onChunk: { chunk in
-                            pendingContent += chunk
-                            let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
-                            guard shouldFlush else { return }
-                            streamedContent += pendingContent
-                            pendingContent = ""
-                            lastContentFlush = Date()
+                            streamedContent += chunk
                             messages[index].content = streamedContent
                             messages[index].isStreaming = true
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
-                            let shouldFlush = Date().timeIntervalSince(lastThinkingFlush) > 0.12 || chunk.contains("\n")
-                            guard shouldFlush else { return }
-                            lastThinkingFlush = Date()
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: steps)
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
-                    if !pendingContent.isEmpty {
-                        streamedContent += pendingContent
-                        messages[index].content = streamedContent
-                    }
                     let parsed = LocalResponseSanitizer.parse(messages[index].content)
                     messages[index].content = parsed.content
                     if !parsed.thinkingSteps.isEmpty {
@@ -548,6 +542,7 @@ struct CodeView: View {
                 saveCurrentCodeThread(userPrompt: prompt)
             }
             isStreaming = false
+            processNextQueuedPrompt()
         }
     }
 
