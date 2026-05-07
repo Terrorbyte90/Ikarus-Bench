@@ -20,6 +20,7 @@ struct ChatView: View {
     @State private var selectedMode: ChatSurfaceMode = .chat
     @State private var navigationScreen: ChatNavigationScreen = .chat
     @State private var showDiscover = false
+    @State private var lastStreamScroll = Date.distantPast
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -297,10 +298,12 @@ struct ChatView: View {
                 }
             }
             .onChange(of: messages.last?.content ?? "") { _ in
-                if let lastId = messages.last?.id {
-                    withAnimation(.linear(duration: 0.12)) {
-                        proxy.scrollTo(lastId, anchor: .bottom)
-                    }
+                guard let lastMessage = messages.last, lastMessage.isStreaming else { return }
+                let now = Date()
+                guard now.timeIntervalSince(lastStreamScroll) > 0.25 else { return }
+                lastStreamScroll = now
+                withTransaction(Transaction(animation: nil)) {
+                    proxy.scrollTo(lastMessage.id, anchor: .bottom)
                 }
             }
         }
@@ -366,38 +369,23 @@ struct ChatView: View {
                 } else {
                     var streamedThinking = ""
                     var streamedContent = ""
-                    var pendingContent = ""
-                    var lastContentFlush = Date.distantPast
-                    var lastThinkingFlush = Date.distantPast
                     try await openRouterService.streamChatCompletion(
                         messages: orMessages,
                         model: model.openRouterSlug,
                         maxTokens: responseTokenBudget,
                         thinking: useThinking,
                         onChunk: { chunk in
-                            pendingContent += chunk
-                            let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
-                            guard shouldFlush else { return }
-                            streamedContent += pendingContent
-                            pendingContent = ""
-                            lastContentFlush = Date()
+                            streamedContent += chunk
                             messages[messageIndex].content = streamedContent
                             messages[messageIndex].isStreaming = true
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
-                            let shouldFlush = Date().timeIntervalSince(lastThinkingFlush) > 0.12 || chunk.contains("\n")
-                            guard shouldFlush else { return }
-                            lastThinkingFlush = Date()
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             messages[messageIndex].thinkingSteps = steps.isEmpty ? nil : steps
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
-                    if !pendingContent.isEmpty {
-                        streamedContent += pendingContent
-                        messages[messageIndex].content = streamedContent
-                    }
                     let parsed = LocalResponseSanitizer.parse(messages[messageIndex].content)
                     messages[messageIndex].content = parsed.content
                     if !parsed.thinkingSteps.isEmpty {
@@ -425,7 +413,9 @@ struct ChatView: View {
                 }
                 if messages.indices.contains(messageIndex) {
                     let assistant = messages[messageIndex]
-                    await MemorySystem.shared.autoExtract(from: assistant.content, userMessage: userInput)
+                    Task {
+                        await MemorySystem.shared.autoExtract(from: assistant.content, userMessage: userInput)
+                    }
                 }
             } catch {
                 if let assistantMessageId, let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {

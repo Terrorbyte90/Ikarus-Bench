@@ -151,15 +151,25 @@ final class MemorySystem: ObservableObject {
             .map(\.0)
 
         guard !ranked.isEmpty else { return "" }
-        ranked.forEach { markUsed(id: $0.id) }
+        markUsed(ids: ranked.map(\.id))
         return "### Relevanta minnen\n" + ranked.map { "- [\($0.category.rawValue)] \($0.content)" }.joined(separator: "\n")
     }
 
     /// Markerar ett minne som använt (ökar räknare).
     func markUsed(id: String) {
-        if let idx = memories.firstIndex(where: { $0.id == id }) {
+        markUsed(ids: [id])
+    }
+
+    private func markUsed(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let idSet = Set(ids)
+        var didUpdate = false
+        for idx in memories.indices where idSet.contains(memories[idx].id) {
             memories[idx].usageCount += 1
             memories[idx].lastUsed = Date()
+            didUpdate = true
+        }
+        if didUpdate {
             save()
         }
     }

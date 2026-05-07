@@ -131,10 +131,39 @@ class OpenRouterService: ObservableObject {
         }
         
         var latestUsage: OpenRouterUsage?
+        var pendingContent = ""
+        var pendingThinking = ""
+        var lastContentFlush = ContinuousClock.now
+        var lastThinkingFlush = ContinuousClock.now
+        let contentFlushInterval: Duration = .milliseconds(85)
+        let thinkingFlushInterval: Duration = .milliseconds(160)
+
+        func flushContent(force: Bool = false) async {
+            guard !pendingContent.isEmpty else { return }
+            let now = ContinuousClock.now
+            guard force || lastContentFlush.duration(to: now) >= contentFlushInterval || pendingContent.contains("\n") else { return }
+            let chunk = pendingContent
+            pendingContent = ""
+            lastContentFlush = now
+            await onChunk(chunk)
+        }
+
+        func flushThinking(force: Bool = false) async {
+            guard !pendingThinking.isEmpty else { return }
+            let now = ContinuousClock.now
+            guard force || lastThinkingFlush.duration(to: now) >= thinkingFlushInterval || pendingThinking.contains("\n") else { return }
+            let chunk = pendingThinking
+            pendingThinking = ""
+            lastThinkingFlush = now
+            await onThinkingChunk?(chunk)
+        }
+
         for try await line in bytes.lines {
             if line.hasPrefix("data: ") {
                 let jsonStr = String(line.dropFirst(6))
                 if jsonStr == "[DONE]" {
+                    await flushThinking(force: true)
+                    await flushContent(force: true)
                     await onComplete(latestUsage)
                     return
                 }
@@ -147,14 +176,18 @@ class OpenRouterService: ObservableObject {
                         latestUsage = usage
                     }
                     if let thinking = chunk.choices.first?.delta.thinkingText, !thinking.isEmpty {
-                        await onThinkingChunk?(thinking)
+                        pendingThinking += thinking
+                        await flushThinking()
                     }
                     if let content = chunk.choices.first?.delta.content {
-                        await onChunk(content)
+                        pendingContent += content
+                        await flushContent()
                     }
                 }
             }
         }
+        await flushThinking(force: true)
+        await flushContent(force: true)
         await onComplete(latestUsage)
     }
 

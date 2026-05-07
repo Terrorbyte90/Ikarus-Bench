@@ -84,7 +84,6 @@ struct MessageBubble: View {
     @ViewBuilder
     private var assistantMessage: some View {
         if message.isStreaming && message.content.isEmpty {
-            // Typing indicator
             HStack(spacing: 6) {
                 ForEach(0..<3) { i in
                     Circle()
@@ -94,7 +93,12 @@ struct MessageBubble: View {
                         .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
                 }
             }
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(assistantBubbleBackground)
+            .overlay(assistantBubbleStroke)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in
@@ -108,8 +112,37 @@ struct MessageBubble: View {
                     }
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(assistantBubbleBackground)
+            .overlay(assistantBubbleStroke)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
         }
+    }
+
+    private var assistantBubbleBackground: some View {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.96),
+                Color(hex: "F7F6F2").opacity(0.92)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private var assistantBubbleStroke: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .stroke(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.95), teal.opacity(0.10), Color.black.opacity(0.035)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.8
+            )
     }
 
     // MARK: - Code block
