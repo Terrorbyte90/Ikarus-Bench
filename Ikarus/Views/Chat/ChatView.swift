@@ -11,6 +11,7 @@ struct ChatView: View {
     @State private var selectedModel: AIModel = AIModel.defaultModel
     @State private var showModelSelector = false
     @State private var showVoiceMode = false
+    @State private var showChatParams = false
     @State private var inputText = ""
     @State private var pendingAttachments: [Message.Attachment] = []
     @State private var isGenerating = false
@@ -64,7 +65,7 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showModelSelector) {
-            ModelSelectorSheet(selectedModel: $selectedModel)
+            ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -73,6 +74,11 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showVoiceMode) {
             VoiceModeView(isActive: $showVoiceMode)
+        }
+        .sheet(isPresented: $showChatParams) {
+            ChatParameterSheet(model: selectedModel)
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
         }
         .onAppear {
             selectedModel = AIModel.model(by: storageService.settings.selectedModelId) ?? AIModel.defaultModel
@@ -95,6 +101,8 @@ struct ChatView: View {
                 if selectedMode == .code {
                     CodeView(existingThread: currentCodeThread)
                         .id(currentCodeThread?.id ?? "new-code-thread")
+                } else if selectedMode == .media {
+                    MediaView()
                 } else {
                     ZStack(alignment: .bottom) {
                         if messages.isEmpty {
@@ -123,6 +131,7 @@ struct ChatView: View {
                             isGenerating: isGenerating,
                             showModelSelector: $showModelSelector,
                             showVoiceMode: $showVoiceMode,
+                            onParams: { showChatParams = true },
                             focus: $inputFocused,
                             onSend: sendMessage
                         )
@@ -154,6 +163,7 @@ struct ChatView: View {
             HStack(spacing: 4) {
                 modeButton(.chat, icon: "sparkles")
                 modeButton(.code, icon: "rectangle.connected.to.line.below")
+                modeButton(.media, icon: "photo.on.rectangle.angled")
             }
             .padding(4)
             .background(Color(hex: "F0F0F0"))
@@ -317,7 +327,7 @@ struct ChatView: View {
             do {
                 let customInstructions = storageService.settings.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
                 let systemPrompt = SystemPrompts.chat(
-                    customInstructions: chatPreferencePrompt(customInstructions),
+                    customInstructions: chatPreferencePrompt(customInstructions, userInput: userInput),
                     profession: storageService.settings.profession
                 )
                 let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
@@ -331,11 +341,12 @@ struct ChatView: View {
 
                 var orMessages: [OpenRouterMessage] = []
                 orMessages.append(OpenRouterMessage(role: "system", content: systemPrompt))
-                for msg in messages.prefix(messages.count - 1) {
+                for msg in messages.prefix(messages.count - 1).suffix(12) {
                     orMessages.append(OpenRouterMessage(role: msg.role.rawValue, content: msg.content))
                 }
 
                 var capturedUsage: OpenRouterUsage?
+                let useThinking = storageService.settings.isThinkingEnabled(for: model)
                 if model.isLocal {
                     let localResponse = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localChatPrompt(
@@ -361,7 +372,8 @@ struct ChatView: View {
                     try await openRouterService.streamChatCompletion(
                         messages: orMessages,
                         model: model.openRouterSlug,
-                        thinking: model.supportsThinking,
+                        maxTokens: responseTokenBudget,
+                        thinking: useThinking,
                         onChunk: { chunk in
                             pendingContent += chunk
                             let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
@@ -398,6 +410,8 @@ struct ChatView: View {
 
                 if let usage = capturedUsage {
                     costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
+                    let responseCost = openRouterService.calculateCost(usage: usage, model: model)
+                    messages[messageIndex].responseCost = responseCost
                 }
 
                 if !storageService.settings.incognitoMode {
@@ -408,6 +422,10 @@ struct ChatView: View {
                         currentThread?.messages = messages
                         storageService.updateThread(currentThread!)
                     }
+                }
+                if messages.indices.contains(messageIndex) {
+                    let assistant = messages[messageIndex]
+                    await MemorySystem.shared.autoExtract(from: assistant.content, userMessage: userInput)
                 }
             } catch {
                 if let assistantMessageId, let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
@@ -428,10 +446,14 @@ struct ChatView: View {
         return "\(prompt)\n\nBilagor:\n\(names)"
     }
 
-    private func chatPreferencePrompt(_ customInstructions: String) -> String? {
+    private func chatPreferencePrompt(_ customInstructions: String, userInput: String) -> String? {
         var parts: [String] = []
         if !customInstructions.isEmpty {
             parts.append(customInstructions)
+        }
+        let memoryContext = MemorySystem.shared.relevantContext(for: userInput, limit: 8)
+        if !memoryContext.isEmpty {
+            parts.append(memoryContext)
         }
         parts.append("Svarsformat: \(storageService.settings.answerFormat.promptLabel).")
         parts.append("Svarslängd: \(storageService.settings.answerLength.promptLabel).")
@@ -441,6 +463,14 @@ struct ChatView: View {
             parts.append("Använd svenska som standardspråk.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+
+    private var responseTokenBudget: Int {
+        switch storageService.settings.answerLength {
+        case .short: return 550
+        case .medium: return 900
+        case .long: return 1500
+        }
     }
 
     private func localChatPrompt(systemPrompt: String, userInput: String) -> String {
@@ -478,12 +508,120 @@ struct ChatView: View {
 private enum ChatSurfaceMode {
     case chat
     case code
+    case media
 }
 
 private enum ChatNavigationScreen {
     case chat
     case threads
     case settings
+}
+
+private struct ChatParameterSheet: View {
+    @StateObject private var storage = StorageService.shared
+    let model: AIModel
+
+    private let teal = Color(hex: "2A7A7F")
+    private let sheetBg = Color(hex: "F2F1EE")
+    private let textPrimary = Color(hex: "1A1A1A")
+    private let textMuted = Color(hex: "8E8E93")
+    private let textFaint = Color(hex: "BCBCBE")
+
+    var body: some View {
+        ZStack {
+            sheetBg.ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Parametrar")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(textPrimary)
+                    Spacer()
+                    Text(model.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(teal)
+                        .lineLimit(1)
+                }
+
+                VStack(spacing: 0) {
+                    settingRow(
+                        title: "Tänkande",
+                        subtitle: model.supportsThinking ? "Av som standard. Slå på bara när du vill betala för djupare resonemang." : "Vald modell stödjer inte reasoning via OpenRouter.",
+                        icon: "brain.head.profile"
+                    ) {
+                        Toggle("", isOn: Binding(
+                            get: { storage.settings.isThinkingEnabled(for: model) },
+                            set: { storage.setThinkingEnabled($0, for: model) }
+                        ))
+                        .labelsHidden()
+                        .tint(teal)
+                        .disabled(!model.supportsThinking)
+                    }
+
+                    Divider().padding(.leading, 54)
+
+                    settingRow(title: "Svarslängd", subtitle: "Styr max tokens och hur snabbt svaret brukar starta.", icon: "text.line.first.and.arrowtriangle.forward") {
+                        Picker("", selection: Binding(
+                            get: { storage.settings.answerLength },
+                            set: { storage.updateSetting(\.answerLength, value: $0) }
+                        )) {
+                            Text("Kort").tag(AppSettings.AnswerLength.short)
+                            Text("Lagom").tag(AppSettings.AnswerLength.medium)
+                            Text("Långt").tag(AppSettings.AnswerLength.long)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 176)
+                    }
+
+                    Divider().padding(.leading, 54)
+
+                    settingRow(title: "Format", subtitle: "Premium markdown med rubriker, listor, tabeller och kodblock.", icon: "text.alignleft") {
+                        Picker("", selection: Binding(
+                            get: { storage.settings.answerFormat },
+                            set: { storage.updateSetting(\.answerFormat, value: $0) }
+                        )) {
+                            Text("Kort").tag(AppSettings.AnswerFormat.concise)
+                            Text("Detalj").tag(AppSettings.AnswerFormat.detailed)
+                            Text("Struktur").tag(AppSettings.AnswerFormat.structured)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 190)
+                    }
+                }
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                Text("Tips: Låt tänkande vara av för snabb vardagschatt. Slå på det för svåra kodproblem, djup analys och planering.")
+                    .font(.system(size: 12))
+                    .foregroundColor(textFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer()
+            }
+            .padding(20)
+        }
+    }
+
+    private func settingRow<Accessory: View>(title: String, subtitle: String, icon: String, @ViewBuilder accessory: () -> Accessory) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(teal)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(textPrimary)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundColor(textMuted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 10)
+            accessory()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+    }
 }
 
 private struct IkarusProTitle: View {

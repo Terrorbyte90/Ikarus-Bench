@@ -57,7 +57,11 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingModelSelector) {
-            ModelSelectorSheet(selectedModel: modelBindingForSheet)
+            ModelSelectorSheet(
+                selectedModel: modelBindingForSheet,
+                availableModels: modelsForCurrentTarget,
+                showsThinkingToggle: modelSelectorTarget == .chat || modelSelectorTarget == .code
+            )
         }
         .sheet(isPresented: $showingCustomInstructions) {
             CustomInstructionsSheet()
@@ -480,11 +484,13 @@ struct SettingsView: View {
     }
 
     private func modelName(_ id: String) -> String {
-        AIModel.allModels.first { $0.id == id }?.name ?? id
+        AIModel.model(by: id)?.name ?? id
     }
 
     private func modelBadge(_ id: String) -> String? {
-        guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return nil }
+        guard let model = AIModel.model(by: id) else { return nil }
+        if model.mediaKind == "image" { return "IMAGE" }
+        if model.mediaKind == "video" { return "VIDEO" }
         if model.isLocal { return "LOCAL" }
         if model.isMax { return "MAX" }
         if model.isPro { return "PRO" }
@@ -492,7 +498,8 @@ struct SettingsView: View {
     }
 
     private func modelBadgeColor(_ id: String) -> Color {
-        guard let model = AIModel.allModels.first(where: { $0.id == id }) else { return teal }
+        guard let model = AIModel.model(by: id) else { return teal }
+        if model.mediaKind != nil { return Color(hex: "7A5AF8") }
         if model.isLocal { return teal }
         if model.isMax { return Color(hex: "FF9F0A") }
         if model.isPro { return Color(hex: "7A5AF8") }
@@ -510,7 +517,7 @@ struct SettingsView: View {
                 case .image: modelId = settings.imageGenModelId
                 case .video: modelId = settings.videoGenModelId
                 }
-                return AIModel.allModels.first { $0.id == modelId } ?? AIModel.allModels[0]
+                return AIModel.model(by: modelId) ?? modelsForCurrentTarget[0]
             },
             set: { newModel in
                 switch modelSelectorTarget {
@@ -522,6 +529,17 @@ struct SettingsView: View {
                 }
             }
         )
+    }
+
+    private var modelsForCurrentTarget: [AIModel] {
+        switch modelSelectorTarget {
+        case .chat, .code, .discovery:
+            return AIModel.allModels
+        case .image:
+            return AIModel.imageGenerationModels
+        case .video:
+            return AIModel.videoGenerationModels
+        }
     }
 
     private func monthKey() -> String {

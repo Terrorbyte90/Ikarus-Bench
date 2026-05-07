@@ -7,6 +7,7 @@ struct ChatInputBar: View {
     let isGenerating: Bool
     @Binding var showModelSelector: Bool
     @Binding var showVoiceMode: Bool
+    let onParams: () -> Void
     let focus: FocusState<Bool>.Binding
     let onSend: () -> Void
 
@@ -62,7 +63,7 @@ struct ChatInputBar: View {
 
                 Spacer()
 
-                Button(action: {}) {
+                Button(action: onParams) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16))
                         .foregroundColor(Color(hex: "3A3A3C"))
@@ -71,13 +72,15 @@ struct ChatInputBar: View {
                         .clipShape(Circle())
                 }
 
-                Button(action: { showVoiceMode = true }) {
-                    Image(systemName: "mic")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color(hex: "3A3A3C"))
-                        .frame(width: 34, height: 34)
-                        .background(Color(hex: "F2F2F2"))
-                        .clipShape(Circle())
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: { showVoiceMode = true }) {
+                        Image(systemName: "mic")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(hex: "3A3A3C"))
+                            .frame(width: 34, height: 34)
+                            .background(Color(hex: "F2F2F2"))
+                            .clipShape(Circle())
+                    }
                 }
 
                 Button(action: onSend) {
@@ -390,6 +393,7 @@ private struct ChatInputBarPreviewHost: View {
             isGenerating: false,
             showModelSelector: $showModelSelector,
             showVoiceMode: $showVoiceMode,
+            onParams: {},
             focus: $focused,
             onSend: {}
         )

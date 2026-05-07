@@ -128,6 +128,33 @@ final class MemorySystem: ObservableObject {
         return "## Känd användarinfo\n" + lines.joined(separator: "\n")
     }
 
+    func relevantContext(for query: String, limit: Int = 8) -> String {
+        let q = Set(query
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count > 2 })
+
+        let ranked = memories
+            .map { memory -> (AppMemory, Int) in
+                let content = memory.content.lowercased()
+                let overlap = q.reduce(0) { score, term in
+                    score + (content.contains(term) ? 3 : 0)
+                }
+                let recency = memory.lastUsed == nil ? 0 : 1
+                return (memory, overlap + memory.usageCount + recency)
+            }
+            .sorted { lhs, rhs in
+                if lhs.1 == rhs.1 { return lhs.0.timestamp > rhs.0.timestamp }
+                return lhs.1 > rhs.1
+            }
+            .prefix(limit)
+            .map(\.0)
+
+        guard !ranked.isEmpty else { return "" }
+        ranked.forEach { markUsed(id: $0.id) }
+        return "### Relevanta minnen\n" + ranked.map { "- [\($0.category.rawValue)] \($0.content)" }.joined(separator: "\n")
+    }
+
     /// Markerar ett minne som använt (ökar räknare).
     func markUsed(id: String) {
         if let idx = memories.firstIndex(where: { $0.id == id }) {

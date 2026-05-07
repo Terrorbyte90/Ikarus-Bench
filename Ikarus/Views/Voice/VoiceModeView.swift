@@ -5,6 +5,7 @@ import SwiftUI
 struct VoiceModeView: View {
     @Environment(\.dismiss) var dismiss
     @Binding var isActive: Bool
+    @StateObject private var gemini = GeminiService.shared
 
     enum VoiceState {
         case idle, listening, processing, speaking
@@ -17,6 +18,7 @@ struct VoiceModeView: View {
     @State private var orbPulse: Bool = false
     @State private var waveTimer: Timer? = nil
     @State private var historyMessages: [VoiceMessage] = []
+    @State private var lastUserText = ""
 
     private let teal        = Color(hex: "2A7A7F")
     private let bg          = Color(hex: "F9F9F9")
@@ -57,8 +59,8 @@ struct VoiceModeView: View {
                 .foregroundColor(stateColor)
                 .animation(.easeInOut(duration: 0.3), value: voiceState)
             Spacer()
-            Button {} label: {
-                Image(systemName: "ellipsis.circle")
+            Button { startListening() } label: {
+                Image(systemName: "arrow.clockwise.circle")
                     .font(.system(size: 18))
                     .foregroundColor(textFaint)
                     .frame(width: 44, height: 44)
@@ -245,6 +247,13 @@ struct VoiceModeView: View {
 
     // MARK: - Logic
     private func startListening() {
+        Task {
+            do {
+                try await gemini.startRecording()
+            } catch {
+                liveText = error.localizedDescription
+            }
+        }
         voiceState = .listening
         orbPulse = true
         orbScale = 1.08
@@ -257,16 +266,27 @@ struct VoiceModeView: View {
             orbScale = 1.0
             orbPulse = false
             voiceState = .processing
-            liveText = "Bearbetar..."
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                voiceState = .speaking
-                liveText = "Jag förstår din fråga. Här är mitt svar..."
-                startWaveAnimation(intensity: 0.6)
-                historyMessages.append(VoiceMessage(text: liveText, isUser: false))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            liveText = "Transkriberar..."
+            Task {
+                do {
+                    let userText = try await gemini.stopRecording()
+                    lastUserText = userText
+                    historyMessages.append(VoiceMessage(text: userText, isUser: true))
+                    liveText = "Tänker..."
+                    let answer = try await gemini.generateVoiceAnswer(userText: userText)
+                    voiceState = .speaking
+                    liveText = answer
+                    startWaveAnimation(intensity: 0.6)
+                    historyMessages.append(VoiceMessage(text: answer, isUser: false))
+                    await MemorySystem.shared.autoExtract(from: answer, userMessage: userText)
+                    try? await Task.sleep(nanoseconds: 2_200_000_000)
                     stopWaveAnimation()
                     startListening()
                     liveText = ""
+                } catch {
+                    stopWaveAnimation()
+                    voiceState = .idle
+                    liveText = error.localizedDescription
                 }
             }
         } else {

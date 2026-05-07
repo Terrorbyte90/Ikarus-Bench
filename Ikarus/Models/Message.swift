@@ -10,6 +10,7 @@ struct Message: Identifiable, Codable, Equatable {
     var sources: [Source]?
     var isStreaming: Bool
     var modelUsed: String?
+    var responseCost: Double?
     
     enum Role: String, Codable, Equatable {
         case user
@@ -75,7 +76,8 @@ struct Message: Identifiable, Codable, Equatable {
         attachments: [Attachment]? = nil,
         sources: [Source]? = nil,
         isStreaming: Bool = false,
-        modelUsed: String? = nil
+        modelUsed: String? = nil,
+        responseCost: Double? = nil
     ) {
         self.id = id
         self.role = role
@@ -86,6 +88,7 @@ struct Message: Identifiable, Codable, Equatable {
         self.sources = sources
         self.isStreaming = isStreaming
         self.modelUsed = modelUsed
+        self.responseCost = responseCost
     }
     
     static func == (lhs: Message, rhs: Message) -> Bool {

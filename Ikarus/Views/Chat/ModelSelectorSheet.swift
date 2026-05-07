@@ -2,7 +2,10 @@ import SwiftUI
 
 struct ModelSelectorSheet: View {
     @Binding var selectedModel: AIModel
+    var availableModels: [AIModel] = AIModel.allModels
+    var showsThinkingToggle: Bool = true
     @Environment(\.dismiss) var dismiss
+    @StateObject private var storage = StorageService.shared
     @State private var searchText = ""
 
     private let teal = Color(hex: "2A7A7F")
@@ -13,15 +16,15 @@ struct ModelSelectorSheet: View {
     private let divider = Color.black.opacity(0.07)
 
     private var filteredModels: [AIModel] {
-        let models = searchText.isEmpty ? AIModel.allModels : AIModel.allModels.filter {
+        let models = searchText.isEmpty ? availableModels : availableModels.filter {
             $0.name.localizedCaseInsensitiveContains(searchText)
         }
         return models.sorted { lhs, rhs in
             if lhs.id == selectedModel.id { return true }
             if rhs.id == selectedModel.id { return false }
             if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
-            let lhsIndex = AIModel.allModels.firstIndex(of: lhs) ?? 0
-            let rhsIndex = AIModel.allModels.firstIndex(of: rhs) ?? 0
+            let lhsIndex = availableModels.firstIndex(of: lhs) ?? 0
+            let rhsIndex = availableModels.firstIndex(of: rhs) ?? 0
             return lhsIndex < rhsIndex
         }
     }
@@ -110,11 +113,14 @@ struct ModelSelectorSheet: View {
                         if model.isLocal {
                             badge("lokal", color: Color(hex: "34C759"))
                         }
+                        if model.mediaKind != nil {
+                            badge(model.mediaKind == "video" ? "media" : "bild", color: Color(hex: "7A5AF8"))
+                        }
                     }
                     Text(model.subtitle)
                         .font(.system(size: 12))
                         .foregroundColor(textMuted)
-                    Text(model.isLocal ? "Lokalt på enheten · $0.00 in / $0.00 ut per 1M tokens" : "\(String(format: "$%.2f", model.inputPricePerMillion)) in / \(String(format: "$%.2f", model.outputPricePerMillion)) ut per 1M tokens")
+                    Text(priceLine(for: model))
                         .font(.system(size: 11))
                         .foregroundColor(textFaint)
                 }
@@ -133,21 +139,39 @@ struct ModelSelectorSheet: View {
         }
         .buttonStyle(.plain)
 
-        if selectedModel.id == model.id && model.supportsThinking {
+        if showsThinkingToggle && selectedModel.id == model.id && model.supportsThinking {
             HStack {
-                Text("Med tänkande")
-                    .font(.system(size: 14))
-                    .foregroundColor(textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tänkande")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(textPrimary)
+                    Text("Av som standard · kan öka kostnad och väntetid")
+                        .font(.system(size: 11))
+                        .foregroundColor(textFaint)
+                }
                 Spacer()
-                Toggle("", isOn: .constant(true))
-                    .labelsHidden()
-                    .tint(teal)
+                Toggle("", isOn: Binding(
+                    get: { storage.settings.isThinkingEnabled(for: model) },
+                    set: { storage.setThinkingEnabled($0, for: model) }
+                ))
+                .labelsHidden()
+                .tint(teal)
             }
             .padding(.leading, 58)
             .padding(.trailing, 16)
             .padding(.bottom, 12)
             .background(Color(hex: "F7F7F4"))
         }
+    }
+
+    private func priceLine(for model: AIModel) -> String {
+        if model.isLocal {
+            return "Lokalt på enheten · $0.00"
+        }
+        if model.mediaKind != nil {
+            return model.priceDisplay
+        }
+        return "\(String(format: "$%.2f", model.inputPricePerMillion)) in / \(String(format: "$%.2f", model.outputPricePerMillion)) ut per 1M tokens"
     }
 
     private func badge(_ text: String, color: Color) -> some View {

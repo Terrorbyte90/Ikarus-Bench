@@ -39,6 +39,71 @@ class OpenRouterService: ObservableObject {
         
         return try JSONDecoder().decode(OpenRouterResponse.self, from: data)
     }
+
+    nonisolated func generateImage(
+        prompt: String,
+        model: AIModel,
+        aspectRatio: String,
+        imageSize: String
+    ) async throws -> OpenRouterImageGeneration {
+        var body = requestBody(
+            messages: [OpenRouterMessage(role: "user", content: prompt)],
+            model: model.openRouterSlug,
+            temperature: 0.7,
+            maxTokens: nil,
+            thinking: false,
+            stream: false
+        )
+        body["modalities"] = model.openRouterSlug.contains("flux") || model.openRouterSlug.contains("sourceful") ? ["image"] : ["image", "text"]
+        body["image_config"] = [
+            "aspect_ratio": aspectRatio,
+            "image_size": imageSize
+        ]
+        let request = try await makeRequest(body: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validateResponse(response, data: data)
+        let decoded = try JSONDecoder().decode(OpenRouterResponse.self, from: data)
+        let images = decoded.choices.flatMap { choice in
+            choice.message.images?.compactMap { $0.imageURL.url } ?? []
+        }
+        return OpenRouterImageGeneration(
+            images: images,
+            content: decoded.choices.first?.message.content ?? "",
+            usage: decoded.usage
+        )
+    }
+
+    nonisolated func submitVideoGeneration(
+        prompt: String,
+        model: AIModel,
+        duration: Int,
+        resolution: String,
+        aspectRatio: String,
+        generateAudio: Bool
+    ) async throws -> OpenRouterVideoJob {
+        let body: [String: Any] = [
+            "model": model.openRouterSlug,
+            "prompt": prompt,
+            "duration": duration,
+            "resolution": resolution,
+            "aspect_ratio": aspectRatio,
+            "generate_audio": generateAudio
+        ]
+        let request = try await makeRequest(body: body, path: "/videos")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validateResponse(response, data: data)
+        return try JSONDecoder().decode(OpenRouterVideoJob.self, from: data)
+    }
+
+    nonisolated func pollVideoJob(_ pollingURL: String) async throws -> OpenRouterVideoJob {
+        let key = await MainActor.run { apiKey }
+        guard let url = URL(string: pollingURL) else { throw OpenRouterError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validateResponse(response, data: data)
+        return try JSONDecoder().decode(OpenRouterVideoJob.self, from: data)
+    }
     
     nonisolated func streamChatCompletion(
         messages: [OpenRouterMessage],
@@ -126,10 +191,10 @@ class OpenRouterService: ObservableObject {
         return body
     }
 
-    private nonisolated func makeRequest(body: [String: Any]) async throws -> URLRequest {
+    private nonisolated func makeRequest(body: [String: Any], path: String = "/chat/completions") async throws -> URLRequest {
         let key = await MainActor.run { apiKey }
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OpenRouterError.missingAPIKey }
-        let url = URL(string: "\(Self.baseURL)/chat/completions")!
+        let url = URL(string: "\(Self.baseURL)\(path)")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -155,10 +220,37 @@ class OpenRouterService: ObservableObject {
 struct OpenRouterMessage: Codable {
     let role: String
     let content: String
+    let images: [OpenRouterImage]?
+
+    init(role: String, content: String, images: [OpenRouterImage]? = nil) {
+        self.role = role
+        self.content = content
+        self.images = images
+    }
     
     func toDict() -> [String: String] {
         ["role": role, "content": content]
     }
+}
+
+struct OpenRouterImage: Codable {
+    let type: String?
+    let imageURL: OpenRouterImageURL
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case imageURL = "image_url"
+    }
+}
+
+struct OpenRouterImageURL: Codable {
+    let url: String
+}
+
+struct OpenRouterImageGeneration {
+    let images: [String]
+    let content: String
+    let usage: OpenRouterUsage?
 }
 
 struct OpenRouterResponse: Codable {
@@ -212,6 +304,34 @@ struct OpenRouterUsage: Codable {
         case promptTokens = "prompt_tokens"
         case completionTokens = "completion_tokens"
         case totalTokens = "total_tokens"
+    }
+}
+
+struct OpenRouterVideoJob: Codable {
+    let id: String
+    let pollingURL: String?
+    let status: String
+    let unsignedURLs: [String]?
+    let usage: OpenRouterVideoUsage?
+    let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case pollingURL = "polling_url"
+        case status
+        case unsignedURLs = "unsigned_urls"
+        case usage
+        case error
+    }
+}
+
+struct OpenRouterVideoUsage: Codable {
+    let cost: Double?
+    let isBYOK: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case cost
+        case isBYOK = "is_byok"
     }
 }
 

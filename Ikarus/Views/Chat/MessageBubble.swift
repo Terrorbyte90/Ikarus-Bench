@@ -62,9 +62,20 @@ struct MessageBubble: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background(Color(hex: "F2F1EE"))
+            .padding(.vertical, 12)
+            .background(
+                LinearGradient(
+                    colors: [Color.white, Color(hex: "F3F1EC")],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.8), lineWidth: 0.8)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: Color.black.opacity(0.045), radius: 14, x: 0, y: 6)
         }
     }
 
@@ -97,6 +108,7 @@ struct MessageBubble: View {
                     }
                 }
             }
+            .padding(.vertical, 2)
         }
     }
 
@@ -323,7 +335,7 @@ struct MessageBubble: View {
                     .foregroundColor(textPrimary)
                     .frame(width: 10, alignment: .center)
                 Text(markdownText(text))
-                    .font(.system(size: 16))
+                    .font(.system(size: 16, weight: .regular, design: .default))
                     .foregroundColor(textPrimary)
                     .lineSpacing(7)
                     .textSelection(.enabled)
@@ -338,7 +350,7 @@ struct MessageBubble: View {
                     .foregroundColor(checked ? teal : textFaint)
                     .frame(width: 16, alignment: .center)
                 Text(markdownText(text))
-                    .font(.system(size: 16))
+                    .font(.system(size: 16, weight: .regular, design: .default))
                     .foregroundColor(textPrimary)
                     .lineSpacing(7)
                     .textSelection(.enabled)
@@ -353,7 +365,7 @@ struct MessageBubble: View {
                     .foregroundColor(textPrimary)
                     .frame(width: 22, alignment: .trailing)
                 Text(markdownText(text))
-                    .font(.system(size: 16))
+                    .font(.system(size: 16, weight: .regular, design: .default))
                     .foregroundColor(textPrimary)
                     .lineSpacing(7)
                     .textSelection(.enabled)
@@ -382,9 +394,9 @@ struct MessageBubble: View {
                 .padding(.vertical, 8)
         case .paragraph(let text):
             Text(markdownText(text))
-                .font(.system(size: 16))
+                .font(.system(size: 16, weight: .regular, design: .default))
                 .foregroundColor(textPrimary)
-                .lineSpacing(8)
+                .lineSpacing(7)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -476,13 +488,18 @@ struct MessageBubble: View {
 
     private func responseToolbar(modelId: String) -> some View {
         HStack(spacing: 16) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 10))
                     .foregroundColor(teal)
-                Text(AIModel.allModels.first { $0.id == modelId }?.name ?? modelId)
+                Text(AIModel.model(by: modelId)?.name ?? modelId)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(textFaint)
+                if let cost = message.responseCost {
+                    Text(String(format: "$%.4f", cost))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(teal)
+                }
             }
 
             Spacer()

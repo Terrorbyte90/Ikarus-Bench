@@ -6,6 +6,7 @@ struct AppSettings: Codable {
     var discoveryModelId: String?
     var imageGenModelId: String
     var videoGenModelId: String
+    var thinkingEnabledByModel: [String: Bool]?
     var theme: AppTheme
     var language: String
     var voiceId: String
@@ -62,11 +63,12 @@ struct AppSettings: Codable {
             selectedModelId: "qwen1.7b",
             codeModelId: "qwen3.6-plus",
             discoveryModelId: "qwen1.7b",
-            imageGenModelId: "gemini-3.1-pro",
-            videoGenModelId: "gemini-3.1-pro",
+            imageGenModelId: "google/gemini-3.1-flash-image-preview",
+            videoGenModelId: "google/veo-3.1-lite",
+            thinkingEnabledByModel: [:],
             theme: .system,
             language: "sv",
-            voiceId: "elevenlabs-default",
+            voiceId: "google-gemini-live",
             incognitoMode: false,
             pushNotifications: true,
             mapProvider: .apple,
@@ -83,5 +85,12 @@ struct AppSettings: Codable {
             costPerModel: [:],
             memories: []
         )
+    }
+}
+
+extension AppSettings {
+    func isThinkingEnabled(for model: AIModel) -> Bool {
+        guard model.supportsThinking else { return false }
+        return thinkingEnabledByModel?[model.id] ?? false
     }
 }

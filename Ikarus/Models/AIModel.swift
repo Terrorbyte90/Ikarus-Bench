@@ -12,12 +12,18 @@ struct AIModel: Identifiable, Hashable, Codable {
     let isPro: Bool
     let isMax: Bool
     let isLocal: Bool
+    var mediaUnitPrice: Double? = nil
+    var mediaUnitLabel: String? = nil
+    var mediaKind: String? = nil
     
     var displayName: String {
         name
     }
     
     var priceDisplay: String {
+        if let mediaUnitPrice, let mediaUnitLabel {
+            return "från $\(String(format: "%.4f", mediaUnitPrice)) \(mediaUnitLabel)"
+        }
         if isLocal {
             return "Gratis"
         }
@@ -34,8 +40,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Qwen3.6 Plus",
             openRouterSlug: "qwen/qwen3.6-plus",
             subtitle: "Alibaba · Senaste flaggskeppet",
-            inputPricePerMillion: 0.40,
-            outputPricePerMillion: 1.20,
+            inputPricePerMillion: 0.325,
+            outputPricePerMillion: 1.95,
             iconName: "qwen",
             supportsThinking: true,
             isPro: false,
@@ -60,8 +66,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Claude Opus 4.7",
             openRouterSlug: "anthropic/claude-opus-4.7",
             subtitle: "Anthropic · Kraftfullaste modellen",
-            inputPricePerMillion: 15.00,
-            outputPricePerMillion: 75.00,
+            inputPricePerMillion: 5.00,
+            outputPricePerMillion: 25.00,
             iconName: "claude",
             supportsThinking: true,
             isPro: true,
@@ -73,8 +79,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Gemini 3.1 Pro",
             openRouterSlug: "google/gemini-3.1-pro-preview",
             subtitle: "Google · Avancerad resonemang",
-            inputPricePerMillion: 1.25,
-            outputPricePerMillion: 5.00,
+            inputPricePerMillion: 2.00,
+            outputPricePerMillion: 12.00,
             iconName: "gemini",
             supportsThinking: true,
             isPro: false,
@@ -86,8 +92,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Gemini 3.1 Flash",
             openRouterSlug: "google/gemini-3.1-flash-lite-preview",
             subtitle: "Google · Snabb och effektiv",
-            inputPricePerMillion: 0.30,
-            outputPricePerMillion: 1.20,
+            inputPricePerMillion: 0.25,
+            outputPricePerMillion: 1.50,
             iconName: "gemini",
             supportsThinking: false,
             isPro: false,
@@ -99,8 +105,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "ChatGPT 5.5",
             openRouterSlug: "openai/gpt-5.5",
             subtitle: "OpenAI · Senaste flaggskeppet",
-            inputPricePerMillion: 2.50,
-            outputPricePerMillion: 10.00,
+            inputPricePerMillion: 5.00,
+            outputPricePerMillion: 30.00,
             iconName: "chatgpt",
             supportsThinking: true,
             isPro: true,
@@ -112,8 +118,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "ChatGPT 5.4",
             openRouterSlug: "openai/gpt-5.4",
             subtitle: "OpenAI · Föregående flaggskepp",
-            inputPricePerMillion: 2.00,
-            outputPricePerMillion: 8.00,
+            inputPricePerMillion: 2.50,
+            outputPricePerMillion: 15.00,
             iconName: "chatgpt",
             supportsThinking: true,
             isPro: false,
@@ -125,8 +131,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "ChatGPT Nano",
             openRouterSlug: "openai/gpt-oss-20b",
             subtitle: "OpenAI · Lättviktig modell",
-            inputPricePerMillion: 0.10,
-            outputPricePerMillion: 0.40,
+            inputPricePerMillion: 0.03,
+            outputPricePerMillion: 0.14,
             iconName: "chatgpt",
             supportsThinking: false,
             isPro: false,
@@ -138,8 +144,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Deepseek V4 Flash",
             openRouterSlug: "deepseek/deepseek-v4-flash",
             subtitle: "Deepseek · Snabb och prisvärd",
-            inputPricePerMillion: 0.15,
-            outputPricePerMillion: 0.60,
+            inputPricePerMillion: 0.14,
+            outputPricePerMillion: 0.28,
             iconName: "deepseek",
             supportsThinking: false,
             isPro: false,
@@ -151,8 +157,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Deepseek V4 Pro",
             openRouterSlug: "deepseek/deepseek-v4-pro",
             subtitle: "Deepseek · Avancerad kodning",
-            inputPricePerMillion: 0.50,
-            outputPricePerMillion: 2.00,
+            inputPricePerMillion: 0.435,
+            outputPricePerMillion: 0.87,
             iconName: "deepseek",
             supportsThinking: true,
             isPro: false,
@@ -164,8 +170,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "GPT-OSS-120B",
             openRouterSlug: "openai/gpt-oss-120b",
             subtitle: "OpenAI · Open source 120B",
-            inputPricePerMillion: 0.20,
-            outputPricePerMillion: 0.80,
+            inputPricePerMillion: 0.039,
+            outputPricePerMillion: 0.18,
             iconName: "chatgpt",
             supportsThinking: false,
             isPro: false,
@@ -178,7 +184,7 @@ struct AIModel: Identifiable, Hashable, Codable {
             openRouterSlug: "minimax/minimax-m2.7",
             subtitle: "MiniMax · Hög prestanda",
             inputPricePerMillion: 0.30,
-            outputPricePerMillion: 1.00,
+            outputPricePerMillion: 1.20,
             iconName: "minimax",
             supportsThinking: false,
             isPro: false,
@@ -190,8 +196,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Llama 4 Scout",
             openRouterSlug: "meta-llama/llama-4-scout",
             subtitle: "Meta · Open source",
-            inputPricePerMillion: 0.25,
-            outputPricePerMillion: 0.80,
+            inputPricePerMillion: 0.08,
+            outputPricePerMillion: 0.30,
             iconName: "llama",
             supportsThinking: false,
             isPro: false,
@@ -203,8 +209,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Qwen3-14B",
             openRouterSlug: "qwen/qwen3-14b",
             subtitle: "Alibaba · Mellanstor modell",
-            inputPricePerMillion: 0.15,
-            outputPricePerMillion: 0.50,
+            inputPricePerMillion: 0.06,
+            outputPricePerMillion: 0.24,
             iconName: "qwen",
             supportsThinking: false,
             isPro: false,
@@ -216,8 +222,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Kimi K2.6",
             openRouterSlug: "moonshotai/kimi-k2.6",
             subtitle: "Moonshot · Lång kontext",
-            inputPricePerMillion: 0.50,
-            outputPricePerMillion: 2.00,
+            inputPricePerMillion: 0.75,
+            outputPricePerMillion: 3.50,
             iconName: "kimi",
             supportsThinking: true,
             isPro: false,
@@ -229,8 +235,8 @@ struct AIModel: Identifiable, Hashable, Codable {
             name: "Grok 4.1 Fast",
             openRouterSlug: "x-ai/grok-4.1-fast",
             subtitle: "xAI · Snabb och direkt",
-            inputPricePerMillion: 0.50,
-            outputPricePerMillion: 2.00,
+            inputPricePerMillion: 0.20,
+            outputPricePerMillion: 0.50,
             iconName: "grok",
             supportsThinking: false,
             isPro: false,
@@ -266,9 +272,159 @@ struct AIModel: Identifiable, Hashable, Codable {
     ]
     
     static let defaultModel = AIModel.allModels.first { $0.id == "qwen1.7b" }!
+
+    static let imageGenerationModels: [AIModel] = [
+        AIModel(
+            id: "black-forest-labs/flux.2-klein-4b",
+            name: "FLUX.2 Klein",
+            openRouterSlug: "black-forest-labs/flux.2-klein-4b",
+            subtitle: "Black Forest Labs · Billig bildmodell",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "sparkles",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.0034,
+            mediaUnitLabel: "/bild",
+            mediaKind: "image"
+        ),
+        AIModel(
+            id: "openai/gpt-5-image-mini",
+            name: "GPT-5 Image Mini",
+            openRouterSlug: "openai/gpt-5-image-mini",
+            subtitle: "OpenAI · Billig multimodal bild",
+            inputPricePerMillion: 2.50,
+            outputPricePerMillion: 2.00,
+            iconName: "chatgpt",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.0080,
+            mediaUnitLabel: "/bild",
+            mediaKind: "image"
+        ),
+        AIModel(
+            id: "google/gemini-3-pro-image-preview",
+            name: "Nano Banana Pro",
+            openRouterSlug: "google/gemini-3-pro-image-preview",
+            subtitle: "Google · Premium bildkvalitet",
+            inputPricePerMillion: 2.00,
+            outputPricePerMillion: 12.00,
+            iconName: "gemini",
+            supportsThinking: false,
+            isPro: true,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.1200,
+            mediaUnitLabel: "/bild",
+            mediaKind: "image"
+        ),
+        AIModel(
+            id: "openai/gpt-5.4-image-2",
+            name: "GPT-5.4 Image 2",
+            openRouterSlug: "openai/gpt-5.4-image-2",
+            subtitle: "OpenAI · Bästa text- och bildförståelse",
+            inputPricePerMillion: 8.00,
+            outputPricePerMillion: 15.00,
+            iconName: "chatgpt",
+            supportsThinking: false,
+            isPro: true,
+            isMax: true,
+            isLocal: false,
+            mediaUnitPrice: 0.0300,
+            mediaUnitLabel: "/bild",
+            mediaKind: "image"
+        )
+    ]
+
+    static let videoGenerationModels: [AIModel] = [
+        AIModel(
+            id: "google/veo-3.1-lite",
+            name: "Veo 3.1 Lite",
+            openRouterSlug: "google/veo-3.1-lite",
+            subtitle: "Google · Billig Veo",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "gemini",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.03,
+            mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "google/veo-3.1-fast",
+            name: "Veo 3.1 Fast",
+            openRouterSlug: "google/veo-3.1-fast",
+            subtitle: "Google · Snabb premiumvideo",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "gemini",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.08,
+            mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "alibaba/wan-2.7",
+            name: "Wan 2.7",
+            openRouterSlug: "alibaba/wan-2.7",
+            subtitle: "Alibaba · Senaste Wan",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "qwen",
+            supportsThinking: false,
+            isPro: false,
+            isMax: false,
+            isLocal: false,
+            mediaUnitPrice: 0.10,
+            mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "openai/sora-2-pro",
+            name: "Sora 2 Pro",
+            openRouterSlug: "openai/sora-2-pro",
+            subtitle: "OpenAI · Flaggskeppsvideo",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "chatgpt",
+            supportsThinking: false,
+            isPro: true,
+            isMax: true,
+            isLocal: false,
+            mediaUnitPrice: 0.30,
+            mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        ),
+        AIModel(
+            id: "google/veo-3.1",
+            name: "Veo 3.1",
+            openRouterSlug: "google/veo-3.1",
+            subtitle: "Google · Högsta videokvalitet",
+            inputPricePerMillion: 0,
+            outputPricePerMillion: 0,
+            iconName: "gemini",
+            supportsThinking: false,
+            isPro: true,
+            isMax: true,
+            isLocal: false,
+            mediaUnitPrice: 0.20,
+            mediaUnitLabel: "/sek",
+            mediaKind: "video"
+        )
+    ]
     
     static func model(by id: String) -> AIModel? {
-        allModels.first { $0.id == id }
+        (allModels + imageGenerationModels + videoGenerationModels).first { $0.id == id }
     }
     
     // MARK: - Hashable

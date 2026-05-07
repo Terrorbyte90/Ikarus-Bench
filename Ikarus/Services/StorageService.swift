@@ -26,6 +26,7 @@ class StorageService: ObservableObject {
         if let data = userDefaults.data(forKey: settingsKey),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = decoded
+            normalizeSettings()
         } else {
             settings = .default
             saveSettings()
@@ -40,7 +41,20 @@ class StorageService: ObservableObject {
 
     func updateSetting<T>(_ keyPath: WritableKeyPath<AppSettings, T>, value: T) {
         settings[keyPath: keyPath] = value
+        normalizeSettings()
         saveSettings()
+    }
+
+    private func normalizeSettings() {
+        if !AIModel.imageGenerationModels.contains(where: { $0.id == settings.imageGenModelId }) {
+            settings.imageGenModelId = AIModel.imageGenerationModels.first?.id ?? "google/gemini-3.1-flash-image-preview"
+        }
+        if !AIModel.videoGenerationModels.contains(where: { $0.id == settings.videoGenModelId }) {
+            settings.videoGenModelId = AIModel.videoGenerationModels.first?.id ?? "google/veo-3.1-lite"
+        }
+        if settings.thinkingEnabledByModel == nil {
+            settings.thinkingEnabledByModel = [:]
+        }
     }
 
     func updateTheme(_ theme: AppSettings.AppTheme) {
@@ -51,6 +65,13 @@ class StorageService: ObservableObject {
     func updateCustomInstructions(_ instructions: String, profession: String) {
         settings.customInstructions = instructions
         settings.profession = profession
+        saveSettings()
+    }
+
+    func setThinkingEnabled(_ enabled: Bool, for model: AIModel) {
+        var values = settings.thinkingEnabledByModel ?? [:]
+        values[model.id] = model.supportsThinking ? enabled : false
+        settings.thinkingEnabledByModel = values
         saveSettings()
     }
 

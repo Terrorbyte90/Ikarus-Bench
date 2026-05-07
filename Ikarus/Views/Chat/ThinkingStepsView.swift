@@ -19,7 +19,7 @@ struct ThinkingStepsView: View {
             Button(action: { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { expanded.toggle() } }) {
                 HStack(spacing: 8) {
                     HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
+                        Image(systemName: "brain.head.profile")
                             .font(.system(size: 10, weight: .semibold))
                         Text("Tänker")
                             .font(.system(size: 12, weight: .semibold))
@@ -86,13 +86,20 @@ struct ThinkingStepsView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(hex: "F2F1EE"))
+                .fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.95), Color(hex: "EEF6F5")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(teal.opacity(0.10), lineWidth: 1)
+                        .stroke(teal.opacity(0.16), lineWidth: 1)
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: teal.opacity(0.08), radius: 12, x: 0, y: 5)
     }
 }
 

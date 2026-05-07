@@ -5,6 +5,7 @@ import SwiftUI
 struct CodeView: View {
     @StateObject private var storage   = StorageService.shared
     @StateObject private var openRouter = OpenRouterService.shared
+    @StateObject private var costTracker = CostTrackerService.shared
     @StateObject private var github = GitHubService.shared
     @StateObject private var agentRouter = AgentRouter.shared
 
@@ -81,7 +82,7 @@ struct CodeView: View {
             GitHubSetupSheet()
         }
         .sheet(isPresented: $showModelSelector) {
-            ModelSelectorSheet(selectedModel: $selectedModel)
+            ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -440,6 +441,8 @@ struct CodeView: View {
                     messages[index].content = result.content
                     messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: result.thinkingSteps)
                 } else {
+                    var capturedUsage: OpenRouterUsage?
+                    let useThinking = storage.settings.isThinkingEnabled(for: selectedModel)
                     var requestMessages = [
                         OpenRouterMessage(role: "system", content: codeSystemPrompt(for: agentType, context: codeContext)),
                     ]
@@ -453,7 +456,7 @@ struct CodeView: View {
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
                         model: selectedModel.openRouterSlug,
-                        thinking: selectedModel.supportsThinking,
+                        thinking: useThinking,
                         onChunk: { chunk in
                             pendingContent += chunk
                             let shouldFlush = Date().timeIntervalSince(lastContentFlush) > 0.055 || chunk.contains("\n")
@@ -472,7 +475,7 @@ struct CodeView: View {
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: steps)
                         },
-                        onComplete: { _ in }
+                        onComplete: { usage in capturedUsage = usage }
                     )
                     if !pendingContent.isEmpty {
                         streamedContent += pendingContent
@@ -482,6 +485,10 @@ struct CodeView: View {
                     messages[index].content = parsed.content
                     if !parsed.thinkingSteps.isEmpty {
                         messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: parsed.thinkingSteps)
+                    }
+                    if let usage = capturedUsage {
+                        costTracker.addCost(model: selectedModel, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
+                        messages[index].responseCost = openRouter.calculateCost(usage: usage, model: selectedModel)
                     }
                 }
                 messages[index].thinkingSteps = completeThinking(messages[index].thinkingSteps)
