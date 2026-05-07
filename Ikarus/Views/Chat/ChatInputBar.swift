@@ -7,6 +7,7 @@ struct ChatInputBar: View {
     let isGenerating: Bool
     @Binding var showModelSelector: Bool
     @Binding var showVoiceMode: Bool
+    let focus: FocusState<Bool>.Binding
     let onSend: () -> Void
 
     @State private var showAttachments = false
@@ -24,6 +25,7 @@ struct ChatInputBar: View {
                 .font(.system(size: 16))
                 .foregroundColor(textPrimary)
                 .lineLimit(1...6)
+                .focused(focus)
                 .submitLabel(.send)
                 .onSubmit {
                     if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -79,14 +81,14 @@ struct ChatInputBar: View {
                 }
 
                 Button(action: onSend) {
-                    Image(systemName: text.isEmpty || isGenerating ? "waveform" : "arrow.up")
-                        .font(.system(size: text.isEmpty || isGenerating ? 17 : 14, weight: .semibold))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 34, height: 34)
-                        .background(text.isEmpty || isGenerating ? voiceTeal : teal)
+                        .background(canSend ? teal : voiceTeal.opacity(0.65))
                         .clipShape(Circle())
                 }
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isGenerating)
+                .disabled(!canSend)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -99,6 +101,7 @@ struct ChatInputBar: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 10).onChanged { value in
                 if value.translation.height > 8 {
+                    focus.wrappedValue = false
                     hideKeyboard()
                 }
             }
@@ -114,6 +117,10 @@ struct ChatInputBar: View {
 
     private func hideKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private var canSend: Bool {
+        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !isGenerating
     }
 }
 
@@ -367,16 +374,30 @@ private struct DeepSeekMark: View {
     }
 }
 
+private struct ChatInputBarPreviewHost: View {
+    @State private var text = ""
+    @State private var model = AIModel.defaultModel
+    @State private var attachments: [Message.Attachment] = []
+    @State private var showModelSelector = false
+    @State private var showVoiceMode = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ChatInputBar(
+            text: $text,
+            selectedModel: $model,
+            attachments: $attachments,
+            isGenerating: false,
+            showModelSelector: $showModelSelector,
+            showVoiceMode: $showVoiceMode,
+            focus: $focused,
+            onSend: {}
+        )
+        .padding()
+        .background(Color(hex: "F9F9F9"))
+    }
+}
+
 #Preview {
-    ChatInputBar(
-        text: .constant(""),
-        selectedModel: .constant(AIModel.defaultModel),
-        attachments: .constant([]),
-        isGenerating: false,
-        showModelSelector: .constant(false),
-        showVoiceMode: .constant(false),
-        onSend: {}
-    )
-    .padding()
-    .background(Color(hex: "F9F9F9"))
+    ChatInputBarPreviewHost()
 }

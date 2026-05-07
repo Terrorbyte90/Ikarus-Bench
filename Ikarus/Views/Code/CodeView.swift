@@ -57,17 +57,19 @@ struct CodeView: View {
                 } else {
                     messageList
                 }
-
-                VStack(spacing: 0) {
-                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                        if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                            selectedModel = model
-                        }
-                    }
-                    inputBar
-                }
-                .background(bg)
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                    if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
+                        selectedModel = model
+                    }
+                }
+                inputBar
+            }
+            .padding(.top, 4)
+            .padding(.bottom, inputFocused ? 2 : 8)
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -171,6 +173,10 @@ struct CodeView: View {
             Spacer().frame(height: 118)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            dismissKeyboard()
+        }
     }
 
     private func quickStartCard(icon: String, title: String, subtitle: String, color: Color) -> some View {
@@ -226,8 +232,20 @@ struct CodeView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    dismissKeyboard()
+                }
+            )
             .onChange(of: messages.count) { _ in
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: messages.last?.content ?? "") { _ in
+                withAnimation(.linear(duration: 0.12)) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
         }
     }
@@ -273,6 +291,10 @@ struct CodeView: View {
                 .padding(.top, 13)
                 .padding(.bottom, 7)
                 .focused($inputFocused)
+                .submitLabel(.send)
+                .onSubmit {
+                    sendMessage()
+                }
 
             HStack(spacing: 7) {
                 Button { showGitHubSetup = true } label: {
@@ -308,14 +330,14 @@ struct CodeView: View {
                 }
 
                 Button { sendMessage() } label: {
-                    Image(systemName: isStreaming ? "stop.fill" : "arrow.up")
+                    Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 32, height: 32)
-                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming ? Color(hex: "BCBCBE") : teal)
+                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming ? Color(hex: "BCBCBE") : teal)
                         .clipShape(Circle())
                 }
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming)
+                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStreaming)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -327,7 +349,13 @@ struct CodeView: View {
         )
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .padding(.bottom, 4)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10).onChanged { value in
+                if value.translation.height > 8 {
+                    dismissKeyboard()
+                }
+            }
+        )
     }
 
     private func codeSuggestion(_ title: String) -> some View {
@@ -356,7 +384,7 @@ struct CodeView: View {
     // MARK: - Actions
     private func sendMessage() {
         let prompt = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        guard !prompt.isEmpty, !isStreaming else { return }
         let userMsg = Message(
             id: UUID().uuidString,
             role: .user,
@@ -365,7 +393,7 @@ struct CodeView: View {
         )
         withAnimation { messages.append(userMsg) }
         inputText = ""
-        inputFocused = false
+        dismissKeyboard()
         isStreaming = true
 
         Task {
@@ -392,9 +420,16 @@ struct CodeView: View {
 
             do {
                 if selectedModel.isLocal {
-                    let result = await LocalModelService.shared.generateResponseWithThinking(
+                    messages[index].isStreaming = true
+                    let result = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localCodePrompt(agent: agentType, context: codeContext, prompt: prompt),
-                        modelId: selectedModel.id
+                        modelId: selectedModel.id,
+                        maxTokens: 700,
+                        onUpdate: { partial in
+                            messages[index].content = partial.content
+                            messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: partial.thinkingSteps)
+                            messages[index].isStreaming = true
+                        }
                     )
                     messages[index].content = result.content
                     messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: result.thinkingSteps)
@@ -452,11 +487,14 @@ struct CodeView: View {
         \(SystemPrompts.forAgent(agent))
 
         IDE-arbetsflöde:
-        - Behandla detta som ett aktivt kodprojekt, inte som allmän chatt.
-        - Använd repo-, branch-, build- och filkontexten nedan när den finns.
-        - Om du föreslår ändringar: ange filväg, exakt ändring, risk och hur den verifieras.
-        - Om GitHub saknar repo/token: säg det kort och ge nästa konkreta steg.
+        - Behandla detta som ett aktivt kodprojekt och agera som en smart IDE/agent.
+        - Läs repo-, branch-, build- och filkontexten nedan innan du svarar.
+        - Svara med minsta användbara nästa steg: fix, diagnos, plan eller exakt kod.
+        - Om du föreslår ändringar: ange filväg, exakt ändring, risk, och verifieringskommando/test.
+        - För buggar/prestanda: prioritera rotorsak och konkret åtgärd över långa förklaringar.
+        - Om GitHub saknar repo/token/data: säg det kort och ge nästa konkreta steg i UI:t.
         - Svara på svenska om användaren inte ber om annat språk.
+        - Skriv aldrig rollnamn som User, Human eller Assistant.
 
         \(context)
         """
@@ -531,7 +569,13 @@ struct CodeView: View {
     }
 
     private func mergedThinking(existing: [Message.ThinkingStep]?, generated: [Message.ThinkingStep]) -> [Message.ThinkingStep]? {
-        let merged = (existing ?? []) + generated
+        var seen = Set<String>()
+        let merged = ((existing ?? []) + generated).filter { step in
+            let key = step.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty, !seen.contains(key) else { return false }
+            seen.insert(key)
+            return true
+        }
         return merged.isEmpty ? nil : Array(merged.prefix(10))
     }
 
@@ -561,6 +605,11 @@ struct CodeView: View {
                 buildStatus = .failure(errorCount: 1, lastBuild: Date())
             }
         }
+    }
+
+    private func dismissKeyboard() {
+        inputFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private var repoLabel: String {

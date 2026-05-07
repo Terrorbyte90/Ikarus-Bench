@@ -18,7 +18,7 @@ struct ChatView: View {
     @State private var selectedMode: ChatSurfaceMode = .chat
     @State private var navigationScreen: ChatNavigationScreen = .chat
     @State private var showDiscover = false
-    @State private var isKeyboardVisible = false
+    @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
     private let bg = Color(hex: "F9F9F9")
@@ -71,12 +71,6 @@ struct ChatView: View {
         .onChange(of: selectedModel) { model in
             storageService.updateSetting(\.selectedModelId, value: model.id)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardVisible = false
-        }
     }
 
     private var chatSurface: some View {
@@ -101,6 +95,13 @@ struct ChatView: View {
                     .onTapGesture {
                         hideKeyboard()
                     }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 8).onChanged { value in
+                            if abs(value.translation.height) > 6 {
+                                hideKeyboard()
+                            }
+                        }
+                    )
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         ChatInputBar(
                             text: $inputText,
@@ -109,11 +110,12 @@ struct ChatView: View {
                             isGenerating: isGenerating,
                             showModelSelector: $showModelSelector,
                             showVoiceMode: $showVoiceMode,
+                            focus: $inputFocused,
                             onSend: sendMessage
                         )
                         .padding(.horizontal, 16)
                         .padding(.top, 6)
-                        .padding(.bottom, isKeyboardVisible ? 0 : 8)
+                        .padding(.bottom, inputFocused ? 6 : 10)
                     }
                 }
             }
@@ -221,6 +223,7 @@ struct ChatView: View {
     private func promptChip(_ text: String) -> some View {
         Button {
             inputText = text
+            inputFocused = true
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
@@ -257,6 +260,12 @@ struct ChatView: View {
                 .padding(.bottom, 12)
             }
             .scrollDismissesKeyboard(.interactively)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    hideKeyboard()
+                }
+            )
             .onChange(of: messages.count) { _ in
                 if let lastId = messages.last?.id {
                     withAnimation(.easeOut(duration: 0.3)) {
@@ -292,14 +301,8 @@ struct ChatView: View {
 
         Task {
             do {
-                let defaultSystemPrompt = """
-                Du är Ikarus, en snabb och hjälpsam AI-assistent.
-                Svara alltid på svenska om användaren inte uttryckligen ber om ett annat språk.
-                Var tydlig, konkret och prata direkt med användaren.
-                Skriv aldrig rollnamn som User, Human eller Assistant.
-                """
                 let customInstructions = storageService.settings.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                let systemPrompt = customInstructions.isEmpty ? defaultSystemPrompt : "\(defaultSystemPrompt)\n\n\(customInstructions)"
+                let systemPrompt = SystemPrompts.chat(customInstructions: customInstructions.isEmpty ? nil : customInstructions)
                 let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
                 messages.append(assistantMessage)
 
@@ -402,6 +405,7 @@ struct ChatView: View {
     }
 
     private func hideKeyboard() {
+        inputFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }

@@ -18,21 +18,19 @@ struct ThinkingStepsView: View {
             // Header row
             Button(action: { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { expanded.toggle() } }) {
                 HStack(spacing: 8) {
-                    // ✦ Ikarus badge
                     HStack(spacing: 4) {
-                        Text("✦")
-                            .font(.system(size: 11))
-                            .foregroundColor(teal)
-                        Text("Ikarus")
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Tänker")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(teal)
                     }
+                    .foregroundColor(teal)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(teal.opacity(0.1))
                     .clipShape(Capsule())
 
-                    Text("\(completedCount) steg slutförda")
+                    Text(completedCount == steps.count ? "\(completedCount) steg" : "\(completedCount)/\(steps.count) steg")
                         .font(.system(size: 13))
                         .foregroundColor(textMuted)
 
@@ -86,7 +84,14 @@ struct ThinkingStepsView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(Color(hex: "F2F1EE"))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(hex: "F2F1EE"))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(teal.opacity(0.10), lineWidth: 1)
+                )
+        )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

@@ -144,7 +144,10 @@ struct MessageBubble: View {
     enum MarkdownBlock {
         case heading(String, Int)
         case bullet(String, Int)
+        case task(String, Bool, Int)
         case ordered(String, String)
+        case quote(String)
+        case divider
         case paragraph(String)
     }
 
@@ -236,6 +239,24 @@ struct MessageBubble: View {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty {
                 flushParagraph()
+            } else if line == "---" || line == "***" {
+                flushParagraph()
+                blocks.append(.divider)
+            } else if line.hasPrefix("> ") {
+                flushParagraph()
+                blocks.append(.quote(String(line.dropFirst(2))))
+            } else if rawLine.hasPrefix("  - [ ] ") || rawLine.hasPrefix("  * [ ] ") {
+                flushParagraph()
+                blocks.append(.task(String(rawLine.dropFirst(8)), false, 1))
+            } else if rawLine.hasPrefix("  - [x] ") || rawLine.hasPrefix("  * [x] ") || rawLine.hasPrefix("  - [X] ") || rawLine.hasPrefix("  * [X] ") {
+                flushParagraph()
+                blocks.append(.task(String(rawLine.dropFirst(8)), true, 1))
+            } else if line.hasPrefix("- [ ] ") || line.hasPrefix("* [ ] ") {
+                flushParagraph()
+                blocks.append(.task(String(line.dropFirst(6)), false, 0))
+            } else if line.hasPrefix("- [x] ") || line.hasPrefix("* [x] ") || line.hasPrefix("- [X] ") || line.hasPrefix("* [X] ") {
+                flushParagraph()
+                blocks.append(.task(String(line.dropFirst(6)), true, 0))
             } else if rawLine.hasPrefix("  - ") || rawLine.hasPrefix("  * ") {
                 flushParagraph()
                 blocks.append(.bullet(String(rawLine.dropFirst(4)), 1))
@@ -292,6 +313,21 @@ struct MessageBubble: View {
             }
             .padding(.leading, CGFloat(level) * 18)
             .padding(.vertical, 1)
+        case .task(let text, let checked, let level):
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(checked ? teal : textFaint)
+                    .frame(width: 16, alignment: .center)
+                Text(markdownText(text))
+                    .font(.system(size: 16))
+                    .foregroundColor(textPrimary)
+                    .lineSpacing(7)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(level) * 18)
+            .padding(.vertical, 1)
         case .ordered(let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker)
@@ -305,6 +341,25 @@ struct MessageBubble: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .quote(let text):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(teal.opacity(0.45))
+                    .frame(width: 3)
+                Text(markdownText(text))
+                    .font(.system(size: 15))
+                    .foregroundColor(textPrimary.opacity(0.84))
+                    .lineSpacing(6)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+            .padding(.leading, 2)
+        case .divider:
+            Rectangle()
+                .fill(Color.black.opacity(0.08))
+                .frame(height: 1)
+                .padding(.vertical, 8)
         case .paragraph(let text):
             Text(markdownText(text))
                 .font(.system(size: 16))
