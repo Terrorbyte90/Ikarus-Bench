@@ -102,6 +102,7 @@ struct ChatView: View {
                 if selectedMode == .code {
                     CodeView(existingThread: currentCodeThread)
                         .id(currentCodeThread?.id ?? "new-code-thread")
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
                 } else if selectedMode == .media {
                     MediaView()
                 } else {

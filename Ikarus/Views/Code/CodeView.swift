@@ -21,6 +21,7 @@ struct CodeView: View {
     @State private var buildStatus: CodeThread.BuildStatus = .idle
     @State private var showBuildStatus: Bool = false
     @State private var githubError: String?
+    @State private var keyboardFrame: CGRect = .zero
     @State private var queuedPrompts: [String] = []
     @FocusState private var inputFocused: Bool
 
@@ -36,49 +37,51 @@ struct CodeView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            bg.ignoresSafeArea(.container)
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                bg.ignoresSafeArea(.container)
 
-            VStack(spacing: 0) {
-                navBar
+                VStack(spacing: 0) {
+                    navBar
 
-                // Build status (kollapsar om inaktiv)
-                if showBuildStatus {
-                    VStack(alignment: .leading, spacing: 8) {
-                        BuildStatusView(buildStatus: buildStatus, expanded: true)
-                        if let githubError {
-                            Text(githubError)
-                                .font(.system(size: 12))
-                                .foregroundColor(Color(hex: "FF3B30"))
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 8)
+                    // Build status (kollapsar om inaktiv)
+                    if showBuildStatus {
+                        VStack(alignment: .leading, spacing: 8) {
+                            BuildStatusView(buildStatus: buildStatus, expanded: true)
+                            if let githubError {
+                                Text(githubError)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(hex: "FF3B30"))
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 8)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    // Meddelandeflöde
+                    if messages.isEmpty {
+                        emptyCodeState
+                    } else {
+                        messageList
+                    }
+                }
+                .padding(.bottom, codeInputReserveHeight)
+
+                VStack(spacing: 0) {
+                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                        if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
+                            selectedModel = model
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    inputBar
                 }
-
-                // Meddelandeflöde
-                if messages.isEmpty {
-                    emptyCodeState
-                } else {
-                    messageList
-                }
+                .padding(.top, 4)
+                .padding(.bottom, codeInputBottomPadding(in: geometry))
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                    if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                        selectedModel = model
-                    }
-                }
-                inputBar
-            }
-            .padding(.top, 4)
-            .padding(.bottom, inputFocused ? 4 : 10)
-            .background(bg.opacity(0.001))
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -101,7 +104,40 @@ struct CodeView: View {
         .onChange(of: github.selectedBranch) { _ in
             refreshBuildStatus()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            updateKeyboardFrame(notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            updateKeyboardFrame(notification, forceHidden: true)
+        }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
+    }
+
+    private var codeInputReserveHeight: CGFloat {
+        inputFocused ? 150 : 162
+    }
+
+    private func codeInputBottomPadding(in geometry: GeometryProxy) -> CGFloat {
+        let base = inputFocused ? CGFloat(6) : CGFloat(10)
+        guard keyboardFrame != .zero else { return base }
+        let viewFrame = geometry.frame(in: .global)
+        let overlap = max(0, viewFrame.maxY - keyboardFrame.minY)
+        guard overlap > 0 else { return base }
+        return max(base, overlap - geometry.safeAreaInsets.bottom + 8)
+    }
+
+    private func updateKeyboardFrame(_ notification: Notification, forceHidden: Bool = false) {
+        let targetFrame: CGRect
+        if forceHidden {
+            targetFrame = .zero
+        } else {
+            targetFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+        }
+        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let animation = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: duration)
+        withAnimation(animation) {
+            keyboardFrame = targetFrame
+        }
     }
 
     // MARK: - Nav Bar
