@@ -74,66 +74,111 @@ struct VoiceModeView: View {
     private var orbSection: some View {
         VStack(spacing: 28) {
             ZStack {
-                // Yttre glöd
+                // Outermost ambient glow — pulses when listening
                 Circle()
                     .fill(
                         RadialGradient(
                             colors: [
-                                teal.opacity(voiceState == .listening ? 0.22 : 0.08),
-                                teal.opacity(0.02),
+                                teal.opacity(voiceState == .listening ? 0.14 : 0.06),
+                                teal.opacity(0.03),
                                 Color.clear
                             ],
                             center: .center,
-                            startRadius: 10,
-                            endRadius: 80
+                            startRadius: 30,
+                            endRadius: 130
                         )
                     )
-                    .frame(width: 160, height: 160)
-                    .scaleEffect(orbPulse ? 1.12 : 1.0)
+                    .frame(width: 240, height: 240)
+                    .scaleEffect(orbPulse ? 1.08 : 0.96)
                     .animation(
                         voiceState == .listening
-                            ? .easeInOut(duration: 1.1).repeatForever(autoreverses: true)
+                            ? .easeInOut(duration: 3.2).repeatForever(autoreverses: true)
                             : .easeOut(duration: 0.4),
                         value: orbPulse
                     )
 
-                // Huvud-orb
+                // Mid glow ring
+                Circle()
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                teal.opacity(voiceState == .listening ? 0.30 : 0.15),
+                                teal.opacity(0.08),
+                                teal.opacity(voiceState == .listening ? 0.30 : 0.15)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.5
+                    )
+                    .frame(width: 160, height: 160)
+                    .scaleEffect(orbPulse ? 1.04 : 0.98)
+                    .animation(
+                        voiceState == .listening
+                            ? .easeInOut(duration: 2.6).repeatForever(autoreverses: true).delay(0.3)
+                            : .easeOut(duration: 0.4),
+                        value: orbPulse
+                    )
+
+                // Main orb — living sphere
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: "4AB0B6"), Color(hex: "1A5A5F")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 88, height: 88)
+                    .scaleEffect(orbScale)
+                    .shadow(color: teal.opacity(0.3), radius: 20, x: 0, y: 6)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: orbScale)
+
+                // Inner highlight — gives the sphere depth
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [Color(hex: "5ABEC4"), teal, Color(hex: "1A5C61")],
-                            center: UnitPoint(x: 0.35, y: 0.3),
-                            startRadius: 5,
-                            endRadius: 52
+                            colors: [Color.white.opacity(0.30), Color.white.opacity(0)],
+                            center: .topLeading,
+                            startRadius: 0,
+                            endRadius: 50
                         )
                     )
-                    .frame(width: 96, height: 96)
-                    .scaleEffect(orbScale)
-                    .shadow(color: teal.opacity(0.35), radius: 20, x: 0, y: 8)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: orbScale)
+                    .frame(width: 60, height: 60)
+                    .offset(x: -8, y: -10)
+                    .allowsHitTesting(false)
 
-                // Ikon
-                Group {
-                    if voiceState == .processing {
-                        ProgressView().scaleEffect(1.2).tint(.white)
-                    } else {
-                        Image(systemName: voiceState == .speaking ? "waveform" : "mic.fill")
-                            .font(.system(size: 26, weight: .medium))
-                            .foregroundColor(.white)
-                    }
+                // Ikarus letter — replaces mic/waveform icon
+                if voiceState == .processing {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                        .tint(.white.opacity(0.92))
+                } else {
+                    Text("ι")
+                        .font(.system(size: 36, weight: .regular))
+                        .foregroundColor(.white.opacity(0.92))
                 }
             }
 
-            // Waveform-staplar
+            // Waveform bars — refined
             HStack(spacing: 4) {
                 ForEach(0..<amplitudes.count, id: \.self) { i in
                     Capsule()
-                        .fill(teal.opacity(0.55 + Double(amplitudes[i]) * 0.45))
-                        .frame(width: 3, height: max(6, amplitudes[i] * 52))
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    teal.opacity(0.35 + Double(amplitudes[i]) * 0.55),
+                                    teal.opacity(0.15 + Double(amplitudes[i]) * 0.35)
+                                ],
+                                startPoint: .bottom,
+                                endPoint: .top
+                            )
+                        )
+                        .frame(width: 3, height: max(4, amplitudes[i] * 48))
                         .animation(.spring(response: 0.25, dampingFraction: 0.65), value: amplitudes[i])
                 }
             }
-            .frame(height: 56)
+            .frame(height: 52)
         }
     }
 

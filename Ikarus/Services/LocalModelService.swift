@@ -99,13 +99,32 @@ class LocalModelService: ObservableObject {
                 }
             } catch {
                 lastError = error.localizedDescription
+                print("[LocalModelService] Qwen generation failed: \(error.localizedDescription)")
+            }
+        } else {
+            // Session not loaded — provide a more specific diagnostic
+            let statusDesc: String? = {
+                switch session.status {
+                case .unloaded:
+                    return "Modellen är inte laddad. Försök ladda om."
+                case .loading(let progress):
+                    return "Modellen laddas fortfarande (\(Int(progress * 100))%). Vänta och försök igen."
+                case .error(let msg):
+                    return "Modellfel: \(msg)"
+                case .loaded:
+                    return nil
+                }
+            }()
+            if let desc = statusDesc {
+                lastError = desc
             }
         }
 
+        let errorMsg = lastError ?? "Okänt lokalt modellfel"
         return LocalGeneratedResponse(content: """
         Jag försökte köra **Qwen1.7B** lokalt, men lokal inferens kunde inte starta.
 
-        `\(lastError ?? "Okänt lokalt modellfel")`
+        `\(errorMsg)`
         """, thinkingSteps: [])
     }
 

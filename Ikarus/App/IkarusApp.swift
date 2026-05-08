@@ -8,6 +8,10 @@ struct IkarusApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(storageService)
+                .onAppear {
+                    // Pre-generate news in background so articles are ready when user opens Discover
+                    NewsGenerationService.shared.preGenerateAllCategories()
+                }
         }
     }
 }

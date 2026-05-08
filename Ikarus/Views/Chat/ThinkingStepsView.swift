@@ -69,6 +69,18 @@ struct ThinkingStepsView: View {
                             Text(step.title)
                                 .font(.system(size: 13))
                                 .foregroundColor(step.isComplete ? textPrimary : textMuted)
+                                .overlay(
+                                    step.isAnimating || (!step.isComplete && !steps.allSatisfy({ $0.isComplete }))
+                                        ? Text(step.title)
+                                            .font(.system(size: 13))
+                                            .foregroundColor(teal)
+                                            .opacity(0.6)
+                                            .shadow(color: teal.opacity(0.5), radius: 4)
+                                            .shadow(color: teal.opacity(0.3), radius: 8)
+                                            .blendMode(.screen)
+                                            .allowsHitTesting(false)
+                                        : nil
+                                )
 
                             Spacer()
                         }

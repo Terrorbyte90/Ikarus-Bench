@@ -84,21 +84,34 @@ struct MessageBubble: View {
     @ViewBuilder
     private var assistantMessage: some View {
         if message.isStreaming && message.content.isEmpty {
-            HStack(spacing: 6) {
-                ForEach(0..<3) { i in
-                    Circle()
-                        .fill(textFaint)
-                        .frame(width: 6, height: 6)
-                        .opacity(message.isStreaming ? 1 : 0.3)
-                        .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
+            // Show thinking steps instead of static dots
+            if let steps = message.thinkingSteps, !steps.isEmpty {
+                ThinkingStepsView(steps: steps)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(assistantBubbleBackground)
+                    .overlay(assistantBubbleStroke)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+            } else {
+                // Fallback: show animated dots while waiting for thinking labels
+                HStack(spacing: 6) {
+                    ForEach(0..<3) { i in
+                        Circle()
+                            .fill(textFaint)
+                            .frame(width: 6, height: 6)
+                            .opacity(message.isStreaming ? 1 : 0.3)
+                            .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(assistantBubbleBackground)
+                .overlay(assistantBubbleStroke)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .background(assistantBubbleBackground)
-            .overlay(assistantBubbleStroke)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
         } else if message.isStreaming {
             Text(message.content)
                 .font(.system(size: 16, weight: .regular, design: .default))

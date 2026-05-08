@@ -21,7 +21,7 @@ struct RootView: View {
     }
 }
 
-// MARK: - Onboarding (enkel, kan byggas ut)
+// MARK: - Onboarding
 
 struct OnboardingView: View {
     var onComplete: () -> Void
@@ -30,8 +30,9 @@ struct OnboardingView: View {
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
 
-    @State private var animateOrb = false
+    @State private var pulse = false
     @State private var showContent = false
+    @State private var shimmerOffset: CGFloat = -1
 
     var body: some View {
         ZStack {
@@ -40,54 +41,69 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 Spacer()
 
-                // Orb
+                // Elegant emblem
                 ZStack {
-                    // Outer glow
+                    // Outermost ambient glow
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: [teal.opacity(0.15), teal.opacity(0)],
+                                colors: [teal.opacity(0.10), teal.opacity(0.04), teal.opacity(0)],
                                 center: .center,
-                                startRadius: 40,
-                                endRadius: 120
+                                startRadius: 30,
+                                endRadius: 140
                             )
                         )
-                        .frame(width: 200, height: 200)
-                        .scaleEffect(animateOrb ? 1.15 : 0.95)
-                        .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: animateOrb)
+                        .frame(width: 240, height: 240)
+                        .scaleEffect(pulse ? 1.08 : 0.96)
+                        .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: pulse)
+
+                    // Mid glow ring
+                    Circle()
+                        .stroke(
+                            LinearGradient(
+                                colors: [teal.opacity(0.25), teal.opacity(0.08), teal.opacity(0.25)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                        .frame(width: 160, height: 160)
+                        .scaleEffect(pulse ? 1.04 : 0.98)
+                        .animation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true).delay(0.3), value: pulse)
 
                     // Main orb
                     Circle()
                         .fill(
                             LinearGradient(
-                                colors: [Color(hex: "3A9AA0"), Color(hex: "1A5A5F")],
+                                colors: [Color(hex: "4AB0B6"), Color(hex: "1A5A5F")],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 96, height: 96)
-                        .shadow(color: teal.opacity(0.35), radius: 24, x: 0, y: 8)
+                        .frame(width: 88, height: 88)
+                        .shadow(color: teal.opacity(0.3), radius: 20, x: 0, y: 6)
 
-                    // Shimmer
-                    Ellipse()
+                    // Inner highlight
+                    Circle()
                         .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.35), Color.white.opacity(0)],
-                                startPoint: .topLeading,
-                                endPoint: .center
+                            RadialGradient(
+                                colors: [Color.white.opacity(0.30), Color.white.opacity(0)],
+                                center: .topLeading,
+                                startRadius: 0,
+                                endRadius: 50
                             )
                         )
-                        .frame(width: 48, height: 28)
-                        .offset(x: -10, y: -18)
+                        .frame(width: 60, height: 60)
+                        .offset(x: -8, y: -10)
                         .allowsHitTesting(false)
 
+                    // Ikarus letter
                     Text("ι")
-                        .font(.system(size: 40, weight: .medium))
-                        .foregroundColor(.white)
+                        .font(.system(size: 36, weight: .regular))
+                        .foregroundColor(.white.opacity(0.92))
                 }
                 .opacity(showContent ? 1 : 0)
-                .scaleEffect(showContent ? 1 : 0.7)
-
+                .scaleEffect(showContent ? 1 : 0.75)
                 .padding(.bottom, 40)
 
                 // Text
@@ -116,6 +132,7 @@ struct OnboardingView: View {
                         .padding(.vertical, 16)
                         .background(teal)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .shadow(color: teal.opacity(0.25), radius: 12, x: 0, y: 4)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 48)
@@ -128,7 +145,7 @@ struct OnboardingView: View {
                 showContent = true
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                animateOrb = true
+                pulse = true
             }
         }
     }

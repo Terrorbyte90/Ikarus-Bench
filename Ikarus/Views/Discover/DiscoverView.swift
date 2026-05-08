@@ -36,51 +36,53 @@ struct DiscoverView: View {
     }
 
     var body: some View {
-        ZStack {
-            bg.ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                bg.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                // Header
-                header
+                VStack(spacing: 0) {
+                    // Header
+                    header
 
-                // Category tabs
-                CategoryTabs(
-                    selectedCategory: $selectedCategory,
-                    categories: NewsCategory.allCategories
-                )
-                .padding(.bottom, 4)
+                    // Category tabs
+                    CategoryTabs(
+                        selectedCategory: $selectedCategory,
+                        categories: NewsCategory.allCategories
+                    )
+                    .padding(.bottom, 4)
 
-                // Content
-                if isLoading {
-                    loadingState
-                } else if displayedArticles.isEmpty {
-                    emptyState
-                } else {
-                    articleList
+                    // Content
+                    if isLoading {
+                        loadingState
+                    } else if displayedArticles.isEmpty {
+                        emptyState
+                    } else {
+                        articleList
+                    }
                 }
             }
-        }
-        .sheet(isPresented: $showFilterSheet) {
-            FilterSheet(
-                selectedCategories: $selectedCategories,
-                sortByRecent: $sortByRecent
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showArticle) {
-            if let article = selectedArticle {
-                ArticleDetailView(article: article)
+            .sheet(isPresented: $showFilterSheet) {
+                FilterSheet(
+                    selectedCategories: $selectedCategories,
+                    sortByRecent: $sortByRecent
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
-        }
-        .task {
-            await loadArticles()
-        }
-        .onChange(of: selectedCategory) { _ in
-            Task { await loadArticles() }
-        }
-        .refreshable {
-            await loadArticles(forceRefresh: true)
+            .task {
+                await loadArticles()
+            }
+            .onChange(of: selectedCategory) { _ in
+                Task { await loadArticles() }
+            }
+            .refreshable {
+                await loadArticles(forceRefresh: true)
+            }
+            .navigationDestination(isPresented: $showArticle) {
+                if let article = selectedArticle {
+                    ArticleDetailView(article: article)
+                }
+            }
         }
     }
 
@@ -303,23 +305,9 @@ struct ArticleDetailView: View {
                     .padding(.bottom, 32)
                 }
             }
-
-            // Floating close button
-            HStack {
-                Spacer()
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(textPrimary)
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.9))
-                        .clipShape(Circle())
-                        .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
-                }
-                .padding(.top, 52)
-                .padding(.trailing, 16)
-            }
         }
+        .navigationBarBackButtonHidden(false)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -17,6 +17,9 @@ struct SettingsView: View {
     @State private var elevenLabsKey = ""
     @State private var geminiKey = ""
 
+    @State private var userSummary: String = ""
+    @State private var isSummaryLoading: Bool = true
+
     private let teal = Color(hex: "2A7A7F")
     private let bg = Color(hex: "F9F9F9")
     private let sheetBg = Color(hex: "F2F1EE")
@@ -37,6 +40,9 @@ struct SettingsView: View {
                     // Header
                     headerSection
 
+                    // AI-generated user summary
+                    userSummarySection
+
                     // Sections
             settingsSection("Utseende") { appearanceSection }
             settingsSection("Modeller") { modelsSection }
@@ -56,6 +62,9 @@ struct SettingsView: View {
                         .padding(.bottom, 40)
                 }
             }
+        }
+        .onAppear {
+            generateUserSummary()
         }
         .sheet(isPresented: $showingModelSelector) {
             ModelSelectorSheet(
@@ -112,18 +121,18 @@ struct SettingsView: View {
                 Circle()
                     .fill(Color(hex: "E0DED9"))
                     .frame(width: 52, height: 52)
-                Text("S")
+                Text("T")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(Color(hex: "555555"))
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("s54xksdn7y72470")
+                Text("Ted Svärd")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(textPrimary)
-                Text("Hantera konto")
+                Text("Ikarus-användare")
                     .font(.system(size: 14))
-                    .foregroundColor(teal)
+                    .foregroundColor(textFaint)
             }
 
             Spacer()
@@ -132,6 +141,61 @@ struct SettingsView: View {
         .padding(.horizontal, 20)
         .padding(.top, 14)
         .padding(.bottom, 4)
+    }
+
+    // MARK: - User Summary
+
+    private var userSummarySection: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11))
+                    .foregroundColor(teal)
+                Text("AI-sammanfattning")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(textFaint)
+                    .textCase(.uppercase)
+                    .tracking(0.5)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+
+            HStack(spacing: 0) {
+                if isSummaryLoading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(teal)
+                        Text("Genererar din profil...")
+                            .font(.system(size: 13))
+                            .foregroundColor(textFaint)
+                    }
+                    .padding(16)
+                } else {
+                    Text(userSummary)
+                        .font(.system(size: 13))
+                        .foregroundColor(textPrimary)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(16)
+                }
+                Spacer(minLength: 0)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [teal.opacity(0.08), teal.opacity(0.03)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(teal.opacity(0.15), lineWidth: 1)
+                    )
+            )
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 8)
     }
 
     // MARK: - Appearance
@@ -568,6 +632,40 @@ struct SettingsView: View {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM"
         return f.string(from: Date())
+    }
+
+    // MARK: - AI User Summary
+
+    private func generateUserSummary() {
+        isSummaryLoading = true
+        Task {
+            let prompt = """
+            Du är Ikarus personliga assistent. Skriv en kort, personlig sammanfattning (max 3 meningar på svenska) om användaren "Ted Svärd" som använder Ikarus – en AI-assistent för chatt, kodning, nyheter och media. Sammanfattningen ska vara varm, professionell och framåtblickande. Börja inte med "Hej" eller "Det här är". Skriv bara sammanfattningen.
+            """
+
+            do {
+                let response = try await OpenRouterService.shared.chatCompletion(
+                    messages: [
+                        OpenRouterMessage(role: "system", content: "Du är Ikarus personliga assistent. Svara kort på svenska."),
+                        OpenRouterMessage(role: "user", content: prompt)
+                    ],
+                    model: "gpt-oss-120b",
+                    temperature: 0.7,
+                    maxTokens: 200,
+                    thinking: false
+                )
+                let text = response.choices.first?.message.content ?? ""
+                await MainActor.run {
+                    userSummary = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    isSummaryLoading = false
+                }
+            } catch {
+                await MainActor.run {
+                    userSummary = "Ted Svärd använder Ikarus för att chatta, koda, utforska nyheter och skapa media med AI. En nyfiken och tekniskt driven användare som vill ha smarta, snabba svar."
+                    isSummaryLoading = false
+                }
+            }
+        }
     }
 }
 

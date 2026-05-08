@@ -330,7 +330,8 @@ struct ChatView: View {
 
         let settingsSnapshot = storageService.settings
         let savedContext = settingsSnapshot.memoryEnabled ? MemorySystem.shared.contextString() : ""
-        let promptEnhancementTask = Task.detached(priority: .userInitiated) {
+        // Run prompt enhancement in background — don't block the streaming start
+        let promptEnhancementTask = Task.detached(priority: .background) {
             settingsSnapshot.usesPromptIntelligence
             ? await PromptIntelligence.enhancePrompt(userInput, context: savedContext)
             : userInput
@@ -352,10 +353,12 @@ struct ChatView: View {
         let tokenBudget = responseTokenBudget
         let incognitoMode = settingsSnapshot.incognitoMode
 
+        // Start streaming immediately with original input for faster first response
+        let modelInput = Self.promptWithAttachmentContext(userInput, attachments: outgoingAttachments)
+
         Task.detached(priority: .userInitiated) {
             do {
-                let enhancedInput = await promptEnhancementTask.value
-                let modelInput = Self.promptWithAttachmentContext(enhancedInput, attachments: outgoingAttachments)
+                // Compute remoteMessages inside the detached task (on MainActor) — doesn't block promptEnhancementTask
                 let remoteMessages = await MainActor.run {
                     [
                         OpenRouterMessage(role: "system", content: systemPrompt)

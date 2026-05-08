@@ -16,6 +16,20 @@ class NewsGenerationService: ObservableObject {
     
     private init() {}
     
+    /// Pre-generates news for all categories in parallel on app launch.
+    func preGenerateAllCategories() {
+        Task.detached(priority: .background) {
+            let categories = NewsCategory.allCategories.map { $0.name }
+            await withTaskGroup(of: Void.self) { group in
+                for category in categories {
+                    group.addTask {
+                        await self.generateNews(category: category, forceRefresh: true)
+                    }
+                }
+            }
+        }
+    }
+    
     func generateNews(category: String, forceRefresh: Bool = false) async {
         let cacheKey = "\(category.lowercased())::\(discoveryModelId)"
         if !forceRefresh,
