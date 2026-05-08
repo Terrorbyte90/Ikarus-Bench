@@ -146,7 +146,7 @@ struct GitHubSetupSheet: View {
                 Toggle("Privat", isOn: $newRepoPrivate)
                     .font(.system(size: 13))
                     .tint(teal)
-                    .fixedSize()
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             HStack(spacing: 8) {

@@ -94,7 +94,7 @@ struct ChatView: View {
 
     private var chatSurface: some View {
         ZStack(alignment: .bottom) {
-            bg.ignoresSafeArea()
+            bg.ignoresSafeArea(.container)
 
             VStack(spacing: 0) {
                 header
@@ -329,13 +329,6 @@ struct ChatView: View {
         messages.append(assistantMessage)
 
         let settingsSnapshot = storageService.settings
-        let savedContext = settingsSnapshot.memoryEnabled ? MemorySystem.shared.contextString() : ""
-        // Run prompt enhancement in background — don't block the streaming start
-        let promptEnhancementTask = Task.detached(priority: .background) {
-            settingsSnapshot.usesPromptIntelligence
-            ? await PromptIntelligence.enhancePrompt(userInput, context: savedContext)
-            : userInput
-        }
         let thinkingLabelsTask = Task.detached(priority: .userInitiated) {
             await PromptIntelligence.thinkingLabels(for: userInput)
         }
@@ -404,6 +397,7 @@ struct ChatView: View {
                     try await OpenRouterService.shared.streamChatCompletion(
                         messages: remoteMessages,
                         model: model.openRouterSlug,
+                        temperature: 0.7,
                         maxTokens: tokenBudget,
                         thinking: useThinking,
                         onChunk: { chunk in

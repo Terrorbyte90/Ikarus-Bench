@@ -21,7 +21,6 @@ struct CodeView: View {
     @State private var buildStatus: CodeThread.BuildStatus = .idle
     @State private var showBuildStatus: Bool = false
     @State private var githubError: String?
-    @State private var keyboardHeight: CGFloat = 0
     @State private var queuedPrompts: [String] = []
     @FocusState private var inputFocused: Bool
 
@@ -37,50 +36,49 @@ struct CodeView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .bottom) {
-                bg.ignoresSafeArea(.container)
+        ZStack(alignment: .bottom) {
+            bg.ignoresSafeArea(.container)
 
-                VStack(spacing: 0) {
-                    navBar
+            VStack(spacing: 0) {
+                navBar
 
-                    // Build status (kollapsar om inaktiv)
-                    if showBuildStatus {
-                        VStack(alignment: .leading, spacing: 8) {
-                            BuildStatusView(buildStatus: buildStatus, expanded: true)
-                            if let githubError {
-                                Text(githubError)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: "FF3B30"))
-                                    .padding(.horizontal, 12)
-                                    .padding(.bottom, 8)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-
-                    // Meddelandeflöde
-                    if messages.isEmpty {
-                        emptyCodeState
-                    } else {
-                        messageList
-                    }
-                }
-                .padding(.bottom, codeInputReserveHeight)
-
-                VStack(spacing: 0) {
-                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                        if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                            selectedModel = model
+                // Build status (kollapsar om inaktiv)
+                if showBuildStatus {
+                    VStack(alignment: .leading, spacing: 8) {
+                        BuildStatusView(buildStatus: buildStatus, expanded: true)
+                        if let githubError {
+                            Text(githubError)
+                                .font(.system(size: 12))
+                                .foregroundColor(Color(hex: "FF3B30"))
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 8)
                         }
                     }
-                    inputBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.top, 4)
-                .padding(.bottom, codeInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
+
+                // Meddelandeflöde
+                if messages.isEmpty {
+                    emptyCodeState
+                } else {
+                    messageList
+                }
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                AgentChipBar(selectedAgent: $selectedAgent) { agent in
+                    if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
+                        selectedModel = model
+                    }
+                }
+                inputBar
+            }
+            .padding(.top, 4)
+            .padding(.bottom, inputFocused ? 4 : 10)
+            .background(bg.opacity(0.001))
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -103,38 +101,7 @@ struct CodeView: View {
         .onChange(of: github.selectedBranch) { _ in
             refreshBuildStatus()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
-            updateKeyboardHeight(notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
-            updateKeyboardHeight(notification, forceHidden: true)
-        }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
-    }
-
-    private var codeInputReserveHeight: CGFloat {
-        inputFocused ? 142 : 156
-    }
-
-    private func codeInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
-        let base: CGFloat = inputFocused ? 4 : 10
-        guard keyboardHeight > 0 else { return base }
-        return keyboardHeight + 4
-    }
-
-    private func updateKeyboardHeight(_ notification: Notification, forceHidden: Bool = false) {
-        guard !forceHidden,
-              let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
-            withKeyboardAnimation(notification) { keyboardHeight = 0 }
-            return
-        }
-        let visibleHeight = max(0, UIScreen.main.bounds.height - frame.minY)
-        withKeyboardAnimation(notification) { keyboardHeight = visibleHeight }
-    }
-
-    private func withKeyboardAnimation(_ notification: Notification, updates: @escaping () -> Void) {
-        let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-        withAnimation(.easeOut(duration: duration), updates)
     }
 
     // MARK: - Nav Bar
@@ -509,6 +476,7 @@ struct CodeView: View {
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
                         model: selectedModel.openRouterSlug,
+                        temperature: 0.7,
                         maxTokens: 900,
                         thinking: useThinking,
                         onChunk: { chunk in
