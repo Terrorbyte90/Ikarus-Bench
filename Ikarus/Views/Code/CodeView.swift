@@ -123,7 +123,7 @@ struct CodeView: View {
         let viewFrame = geometry.frame(in: .global)
         let overlap = max(0, viewFrame.maxY - keyboardFrame.minY)
         guard overlap > 0 else { return base }
-        return max(base, overlap - geometry.safeAreaInsets.bottom + 8)
+        return max(base, overlap)
     }
 
     private func updateKeyboardFrame(_ notification: Notification, forceHidden: Bool = false) {
@@ -207,12 +207,15 @@ struct CodeView: View {
 
             CodeProTitle()
 
-            VStack(spacing: 8) {
-                codeSuggestion("Öppna senaste branch i GitHub repo")
-                codeSuggestion("Sammanfatta ändringar och föreslå nästa steg")
-                codeSuggestion("Hitta buggar i SwiftUI-vyn")
+            if !inputFocused && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(spacing: 8) {
+                    codeSuggestion("Öppna senaste branch i GitHub repo")
+                    codeSuggestion("Sammanfatta ändringar och föreslå nästa steg")
+                    codeSuggestion("Hitta buggar i SwiftUI-vyn")
+                }
+                .padding(.horizontal, 18)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            .padding(.horizontal, 18)
 
             Spacer()
             Spacer().frame(height: 118)
@@ -403,7 +406,8 @@ struct CodeView: View {
                 .shadow(color: Color.black.opacity(0.075), radius: 18, x: 0, y: 7)
         )
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, keyboardFrame == .zero ? 8 : 0)
         .simultaneousGesture(
             DragGesture(minimumDistance: 10).onChanged { value in
                 if value.translation.height > 8 {
