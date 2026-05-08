@@ -39,8 +39,7 @@ struct MediaView: View {
                 composer
                     .padding(.horizontal, 16)
                     .padding(.bottom, mediaInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
-            }
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
         }
         .onAppear {
             imageModel = AIModel.model(by: storage.settings.imageGenModelId) ?? AIModel.imageGenerationModels.first!
@@ -356,7 +355,7 @@ struct MediaView: View {
     private func mediaInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
         let base: CGFloat = inputFocused ? 6 : 12
         guard keyboardHeight > 0 else { return base }
-        return max(0, keyboardHeight - safeAreaBottom) + 6
+        return keyboardHeight + 6
     }
 
     private func updateKeyboardHeight(_ notification: Notification, forceHidden: Bool = false) {

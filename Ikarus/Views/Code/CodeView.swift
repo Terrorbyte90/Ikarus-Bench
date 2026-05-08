@@ -81,7 +81,6 @@ struct CodeView: View {
                 .padding(.top, 4)
                 .padding(.bottom, codeInputBottomPadding(safeAreaBottom: geometry.safeAreaInsets.bottom))
             }
-            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -120,7 +119,7 @@ struct CodeView: View {
     private func codeInputBottomPadding(safeAreaBottom: CGFloat) -> CGFloat {
         let base: CGFloat = inputFocused ? 4 : 10
         guard keyboardHeight > 0 else { return base }
-        return max(0, keyboardHeight - safeAreaBottom) + 4
+        return keyboardHeight + 4
     }
 
     private func updateKeyboardHeight(_ notification: Notification, forceHidden: Bool = false) {
