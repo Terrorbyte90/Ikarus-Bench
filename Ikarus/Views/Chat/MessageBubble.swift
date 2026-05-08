@@ -33,7 +33,10 @@ struct MessageBubble: View {
             }
 
             // Model badge
-            if let modelId = message.modelUsed, message.role == .assistant {
+            if let modelId = message.modelUsed,
+               message.role == .assistant,
+               !message.isStreaming,
+               !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 responseToolbar(modelId: modelId)
             }
         }

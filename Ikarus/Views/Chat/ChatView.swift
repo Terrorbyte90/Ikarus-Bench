@@ -477,10 +477,14 @@ struct ChatView: View {
                 await MainActor.run {
                     if let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
                         messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
+                        messages[index].thinkingSteps = Self.completeThinking(messages[index].thinkingSteps)
                         messages[index].isStreaming = false
                         messages[index].timestamp = Date()
                     } else {
                         messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                    }
+                    if !incognitoMode {
+                        persistCurrentChatThread(userInput: userInput)
                     }
                 }
             }
@@ -505,7 +509,9 @@ struct ChatView: View {
         // Tune the sleep below to adjust all three durations together.
         let visibleLabels = Array(labels.prefix(3))
         for index in visibleLabels.indices {
-            guard messages.first(where: { $0.id == assistantMessageId })?.isStreaming == true else { return }
+            guard let message = messages.first(where: { $0.id == assistantMessageId }),
+                  message.isStreaming,
+                  isShowingLocalThinkingLabels(message.thinkingSteps, labels: visibleLabels) else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
                 message.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
             }
@@ -521,6 +527,14 @@ struct ChatView: View {
                 isComplete: index < activeIndex,
                 isAnimating: index == activeIndex
             )
+        }
+    }
+
+    private func isShowingLocalThinkingLabels(_ steps: [Message.ThinkingStep]?, labels: [String]) -> Bool {
+        guard let steps, !steps.isEmpty else { return true }
+        let expectedTitles = Set(labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        return steps.allSatisfy { step in
+            expectedTitles.contains(step.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
     }
 
