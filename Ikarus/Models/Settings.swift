@@ -15,6 +15,8 @@ struct AppSettings: Codable {
     var mapProvider: MapProvider
     var memoryEnabled: Bool
     var memorySearchEnabled: Bool
+    var promptIntelligenceEnabled: Bool?
+    var savedContext: String?
     var customInstructions: String
     var profession: String
     var answerLength: AnswerLength
@@ -74,6 +76,8 @@ struct AppSettings: Codable {
             mapProvider: .apple,
             memoryEnabled: true,
             memorySearchEnabled: true,
+            promptIntelligenceEnabled: true,
+            savedContext: "",
             customInstructions: "",
             profession: "",
             answerLength: .medium,
@@ -92,5 +96,13 @@ extension AppSettings {
     func isThinkingEnabled(for model: AIModel) -> Bool {
         guard model.supportsThinking else { return false }
         return thinkingEnabledByModel?[model.id] ?? false
+    }
+
+    var usesPromptIntelligence: Bool {
+        promptIntelligenceEnabled ?? true
+    }
+
+    var contextFile: String {
+        savedContext ?? ""
     }
 }

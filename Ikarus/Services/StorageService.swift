@@ -55,6 +55,16 @@ class StorageService: ObservableObject {
         if settings.thinkingEnabledByModel == nil {
             settings.thinkingEnabledByModel = [:]
         }
+        if settings.promptIntelligenceEnabled == nil {
+            settings.promptIntelligenceEnabled = true
+        }
+        settings.savedContext = Self.clampedContext(settings.savedContext ?? "")
+    }
+
+    static func clampedContext(_ value: String, limit: Int = 6_000) -> String {
+        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count > limit else { return cleaned }
+        return String(cleaned.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func updateTheme(_ theme: AppSettings.AppTheme) {

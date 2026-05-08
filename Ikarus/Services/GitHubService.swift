@@ -114,6 +114,49 @@ class GitHubService: ObservableObject {
         let data = try JSONEncoder().encode(metadata)
         try data.write(to: metadataURL, options: .atomic)
     }
+
+    func createRepo(name: String, isPrivate: Bool, description: String? = nil) async throws -> GitHubRepo {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { throw GitHubServiceError.invalidRepoName }
+        var request = githubRequest(url: apiURL("user", "repos"), method: "POST")
+        request.httpBody = try JSONEncoder().encode(CreateRepoRequest(
+            name: cleaned,
+            description: description?.trimmingCharacters(in: .whitespacesAndNewlines),
+            isPrivate: isPrivate,
+            autoInit: true
+        ))
+        let data = try await githubData(for: request)
+        let repo = try JSONDecoder().decode(GitHubRawRepo.self, from: data).asRepo
+        repos.insert(repo, at: 0)
+        selectRepo(repo, branch: repo.defaultBranch)
+        return repo
+    }
+
+    func duplicateSelectedRepo(to newName: String, isPrivate: Bool) async throws -> GitHubRepo {
+        guard let source = currentRepo else { throw GitHubServiceError.noRepoSelected }
+        let sourceBranch = selectedBranch ?? source.selectedBranch ?? source.defaultBranch
+        let target = try await createRepo(
+            name: newName,
+            isPrivate: isPrivate,
+            description: "Klonad från \(source.fullName)#\(sourceBranch) via Ikarus"
+        )
+        let files = try await listRepoFiles(ownerRepo: source.fullName, branch: sourceBranch)
+        let copyable = files
+            .filter { GitHubService.isLikelyTextFile($0) }
+            .prefix(80)
+        for path in copyable {
+            guard let content = try? await getRepoFileContent(ownerRepo: source.fullName, path: path, branch: sourceBranch) else { continue }
+            try await createOrUpdateFile(
+                ownerRepo: target.fullName,
+                path: path,
+                content: content,
+                message: "Clone \(path) from \(source.fullName)",
+                branch: target.defaultBranch
+            )
+        }
+        selectRepo(target, branch: target.defaultBranch)
+        return target
+    }
     
     func commitAndPush(message: String, files: [String]) async throws {
         guard let repo = currentRepo else { throw GitHubServiceError.noRepoSelected }
@@ -316,6 +359,17 @@ class GitHubService: ObservableObject {
         currentRepo = repo
         selectedBranch = repo.selectedBranch ?? repo.defaultBranch
     }
+
+    private static func isLikelyTextFile(_ path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ext.isEmpty { return true }
+        let allowed: Set<String> = [
+            "swift", "kt", "java", "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs",
+            "md", "txt", "json", "yaml", "yml", "xml", "html", "css", "scss",
+            "sql", "sh", "zsh", "toml", "plist", "xcconfig", "gitignore"
+        ]
+        return allowed.contains(ext)
+    }
 }
 
 struct GitHubRawRepo: Codable {
@@ -400,6 +454,20 @@ struct UpdateFileRequest: Codable {
     let sha: String?
 }
 
+struct CreateRepoRequest: Codable {
+    let name: String
+    let description: String?
+    let isPrivate: Bool
+    let autoInit: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case description
+        case isPrivate = "private"
+        case autoInit = "auto_init"
+    }
+}
+
 struct GitHubWorkflow: Codable {
     let id: Int
     let name: String
@@ -438,6 +506,7 @@ enum GitHubServiceError: LocalizedError {
     case missingToken
     case noRepoSelected
     case invalidContent
+    case invalidRepoName
     case requestFailed(Int, String)
 
     var errorDescription: String? {
@@ -448,6 +517,8 @@ enum GitHubServiceError: LocalizedError {
             return "Inget GitHub-repo är valt."
         case .invalidContent:
             return "Kunde inte läsa filinnehållet från GitHub."
+        case .invalidRepoName:
+            return "Ange ett giltigt repo-namn."
         case .requestFailed(let status, let body):
             return "GitHub svarade med \(status): \(body)"
         }

@@ -329,17 +329,24 @@ struct ChatView: View {
         messages.append(assistantMessage)
 
         let settingsSnapshot = storageService.settings
+        let savedContext = settingsSnapshot.memoryEnabled ? MemorySystem.shared.contextString() : ""
+        let promptEnhancementTask = Task.detached(priority: .userInitiated) {
+            settingsSnapshot.usesPromptIntelligence
+            ? await PromptIntelligence.enhancePrompt(userInput, context: savedContext)
+            : userInput
+        }
+        let thinkingLabelsTask = Task.detached(priority: .userInitiated) {
+            await PromptIntelligence.thinkingLabels(for: userInput)
+        }
+        Task {
+            let labels = await thinkingLabelsTask.value
+            await playThinkingLabels(labels, assistantMessageId: assistantMessageId)
+        }
+
         let customInstructions = settingsSnapshot.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let systemPrompt = SystemPrompts.chat(
             customInstructions: chatPreferencePrompt(customInstructions, userInput: userInput),
             profession: settingsSnapshot.profession
-        )
-        let remoteMessages = [
-            OpenRouterMessage(role: "system", content: systemPrompt)
-        ] + compactChatHistory(excludingAssistantId: assistantMessageId, latestUserInput: userInput)
-        let localPrompt = localChatPrompt(
-            systemPrompt: systemPrompt,
-            userInput: promptWithAttachmentContext(userInput, attachments: outgoingAttachments)
         )
         let useThinking = settingsSnapshot.isThinkingEnabled(for: model)
         let tokenBudget = responseTokenBudget
@@ -347,6 +354,20 @@ struct ChatView: View {
 
         Task.detached(priority: .userInitiated) {
             do {
+                let enhancedInput = await promptEnhancementTask.value
+                let modelInput = Self.promptWithAttachmentContext(enhancedInput, attachments: outgoingAttachments)
+                let remoteMessages = await MainActor.run {
+                    [
+                        OpenRouterMessage(role: "system", content: systemPrompt)
+                    ] + compactChatHistory(
+                        excludingAssistantId: assistantMessageId,
+                        latestUserInput: userInput,
+                        latestModelInput: modelInput
+                    )
+                }
+                let localPrompt = await MainActor.run {
+                    localChatPrompt(systemPrompt: systemPrompt, userInput: modelInput)
+                }
                 var capturedUsage: OpenRouterUsage?
                 if model.isLocal {
                     let shouldShowLocalStart = await MainActor.run {
@@ -398,8 +419,9 @@ struct ChatView: View {
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
+                    let streamedContentSnapshot = streamedContent
                     let finalContent = await MainActor.run {
-                        messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContent
+                        messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContentSnapshot
                     }
                     let parsed = LocalResponseSanitizer.parse(finalContent)
                     await updateAssistantMessage(id: assistantMessageId) { message in
@@ -415,7 +437,7 @@ struct ChatView: View {
                     message.timestamp = Date()
                 }
                 if let usage = capturedUsage {
-                    let responseCost = OpenRouterService.shared.calculateCost(usage: usage, model: model)
+                    let responseCost = await OpenRouterService.shared.calculateCost(usage: usage, model: model)
                     await MainActor.run {
                         costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
                     }
@@ -466,13 +488,27 @@ struct ChatView: View {
         update(&messages[index])
     }
 
-    private func promptWithAttachmentContext(_ prompt: String, attachments: [Message.Attachment]) -> String {
+    @MainActor
+    private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
+        for (index, label) in labels.prefix(3).enumerated() {
+            updateAssistantMessage(id: assistantMessageId) { message in
+                let previous = message.thinkingSteps ?? []
+                let completed = previous.map { Message.ThinkingStep(id: $0.id, title: $0.title, isComplete: true, isAnimating: false) }
+                message.thinkingSteps = completed + [
+                    Message.ThinkingStep(title: label, isComplete: index == labels.prefix(3).count - 1, isAnimating: index != labels.prefix(3).count - 1)
+                ]
+            }
+            try? await Task.sleep(nanoseconds: 360_000_000)
+        }
+    }
+
+    nonisolated private static func promptWithAttachmentContext(_ prompt: String, attachments: [Message.Attachment]) -> String {
         guard !attachments.isEmpty else { return prompt }
         let names = attachments.map { "- \($0.fileName) (\($0.fileType.rawValue))" }.joined(separator: "\n")
         return "\(prompt)\n\nBilagor:\n\(names)"
     }
 
-    private func compactChatHistory(excludingAssistantId: String, latestUserInput: String) -> [OpenRouterMessage] {
+    private func compactChatHistory(excludingAssistantId: String, latestUserInput: String, latestModelInput: String? = nil) -> [OpenRouterMessage] {
         messages
             .filter { $0.id != excludingAssistantId }
             .filter { $0.role == .user || $0.role == .assistant }
@@ -481,7 +517,7 @@ struct ChatView: View {
             .map { message in
                 let content: String
                 if message.role == .user && message.content == latestUserInput {
-                    content = promptWithAttachmentContext(message.content, attachments: message.attachments ?? [])
+                    content = latestModelInput ?? Self.promptWithAttachmentContext(message.content, attachments: message.attachments ?? [])
                 } else {
                     content = compactHistoryContent(message.content, limit: message.role == .assistant ? 1_600 : 1_200)
                 }
@@ -500,15 +536,20 @@ struct ChatView: View {
         if !customInstructions.isEmpty {
             parts.append(customInstructions)
         }
-        let memoryContext = MemorySystem.shared.relevantContext(for: userInput, limit: 8)
-        if !memoryContext.isEmpty {
-            parts.append(memoryContext)
+        let settings = storageService.settings
+        if settings.memoryEnabled {
+            let memoryContext = settings.memorySearchEnabled
+                ? MemorySystem.shared.relevantContext(for: userInput, limit: 8)
+                : MemorySystem.shared.contextString()
+            if !memoryContext.isEmpty {
+                parts.append(memoryContext)
+            }
         }
-        parts.append("Svarsformat: \(storageService.settings.answerFormat.promptLabel).")
-        parts.append("Svarslängd: \(storageService.settings.answerLength.promptLabel).")
-        if storageService.settings.language == "en" {
+        parts.append("Svarsformat: \(settings.answerFormat.promptLabel).")
+        parts.append("Svarslängd: \(settings.answerLength.promptLabel).")
+        if settings.language == "en" {
             parts.append("Använd engelska som standardspråk.")
-        } else if storageService.settings.language == "sv" {
+        } else if settings.language == "sv" {
             parts.append("Använd svenska som standardspråk.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")

@@ -18,6 +18,9 @@ struct GitHubSetupSheet: View {
     @State private var showBranchPicker = false
     @State private var errorMessage: String? = nil
     @State private var showConnectedAlert = false
+    @State private var newRepoName: String = ""
+    @State private var newRepoPrivate: Bool = true
+    @State private var isRepoActionRunning: Bool = false
 
     private let teal        = Color(hex: "2A7A7F")
     private let sheetBg     = Color(hex: "F2F1EE")
@@ -56,6 +59,10 @@ struct GitHubSetupSheet: View {
                         searchField
                             .padding(.horizontal, 16)
                             .padding(.bottom, 12)
+
+                        repoActions
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 16)
 
                         // Felmeddelande
                         if let error = errorMessage {
@@ -116,6 +123,64 @@ struct GitHubSetupSheet: View {
             }
             Button("Avbryt", role: .cancel) {}
         }
+    }
+
+    private var repoActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Nytt projekt")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(textFaint)
+                .textCase(.uppercase)
+                .tracking(0.5)
+
+            HStack(spacing: 10) {
+                TextField("repo-namn", text: $newRepoName)
+                    .font(.system(size: 15))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, 12)
+                    .frame(height: 42)
+                    .background(Color(hex: "F8F8F6"))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                Toggle("Privat", isOn: $newRepoPrivate)
+                    .font(.system(size: 13))
+                    .tint(teal)
+                    .fixedSize()
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    createRepo()
+                } label: {
+                    actionButtonLabel("Skapa repo", icon: "plus.circle")
+                }
+                .disabled(isRepoActionRunning || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button {
+                    duplicateRepo()
+                } label: {
+                    actionButtonLabel("Klona valt", icon: "square.on.square")
+                }
+                .disabled(isRepoActionRunning || github.currentRepo == nil || newRepoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(14)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func actionButtonLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: isRepoActionRunning ? "hourglass" : icon)
+            Text(title)
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
+        .frame(height: 36)
+        .background(teal)
+        .clipShape(Capsule())
     }
 
     // MARK: - Handle
@@ -328,6 +393,36 @@ struct GitHubSetupSheet: View {
             connectedRepos[index] = repo
         } else {
             connectedRepos.append(repo)
+        }
+    }
+
+    private func createRepo() {
+        isRepoActionRunning = true
+        errorMessage = nil
+        Task {
+            do {
+                let repo = try await github.createRepo(name: newRepoName, isPrivate: newRepoPrivate)
+                updateConnectedRepo(repo)
+                newRepoName = ""
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isRepoActionRunning = false
+        }
+    }
+
+    private func duplicateRepo() {
+        isRepoActionRunning = true
+        errorMessage = nil
+        Task {
+            do {
+                let repo = try await github.duplicateSelectedRepo(to: newRepoName, isPrivate: newRepoPrivate)
+                updateConnectedRepo(repo)
+                newRepoName = ""
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isRepoActionRunning = false
         }
     }
 }

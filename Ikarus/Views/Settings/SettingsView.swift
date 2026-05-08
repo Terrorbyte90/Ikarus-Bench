@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var showingModelSelector = false
     @State private var modelSelectorTarget: ModelTarget = .chat
     @State private var showingCustomInstructions = false
+    @State private var showingMemorySettings = false
     @State private var showingClearDataAlert = false
 
     @State private var openRouterKey = ""
@@ -65,6 +66,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showingCustomInstructions) {
             CustomInstructionsSheet()
+        }
+        .sheet(isPresented: $showingMemorySettings) {
+            MemorySettingsView()
         }
         .alert("Rensa all data?", isPresented: $showingClearDataAlert) {
             Button("Rensa", role: .destructive) { storage.clearAllData() }
@@ -234,7 +238,16 @@ struct SettingsView: View {
                 showingCustomInstructions = true
             }
             Divider().padding(.leading, 54)
-            settingsRow(icon: "clock.badge.checkmark", iconColor: Color(hex: "34C759"), title: "Minne") {
+            settingsNavigationRow(
+                icon: "brain.head.profile",
+                iconColor: Color(hex: "34C759"),
+                title: "Minnen och kontext",
+                subtitle: "\(settings.memories.count) minnen · \(settings.contextFile.count)/6000 tecken"
+            ) {
+                showingMemorySettings = true
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "clock.badge.checkmark", iconColor: Color(hex: "34C759"), title: "Automatiskt minne") {
                 Toggle("", isOn: Binding(
                     get: { settings.memoryEnabled },
                     set: { storage.updateSetting(\.memoryEnabled, value: $0) }
@@ -247,6 +260,15 @@ struct SettingsView: View {
                 Toggle("", isOn: Binding(
                     get: { settings.memorySearchEnabled },
                     set: { storage.updateSetting(\.memorySearchEnabled, value: $0) }
+                ))
+                .labelsHidden()
+                .tint(teal)
+            }
+            Divider().padding(.leading, 54)
+            settingsRow(icon: "wand.and.stars", iconColor: Color(hex: "7A5AF8"), title: "Prompt Intelligence") {
+                Toggle("", isOn: Binding(
+                    get: { settings.usesPromptIntelligence },
+                    set: { storage.updateSetting(\.promptIntelligenceEnabled, value: Optional($0)) }
                 ))
                 .labelsHidden()
                 .tint(teal)

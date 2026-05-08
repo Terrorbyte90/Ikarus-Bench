@@ -571,6 +571,7 @@ struct CodeView: View {
         - Svarslängd: \(storage.settings.answerLength.promptLabel)
         - Standardspråk: \(storage.settings.language == "en" ? "engelska" : "svenska")
         \(storage.settings.customInstructions.isEmpty ? "" : "- Anpassade instruktioner: \(storage.settings.customInstructions)")
+        \(storage.settings.memoryEnabled && !storage.settings.contextFile.isEmpty ? "- Sparad användarkontext: \(storage.settings.contextFile)" : "")
 
         IDE-arbetsflöde:
         - Behandla detta som ett aktivt kodprojekt och agera som en senior autonom IDE/agent.
