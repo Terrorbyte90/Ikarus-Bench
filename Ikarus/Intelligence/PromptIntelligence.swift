@@ -71,7 +71,7 @@ final class PromptIntelligence: ObservableObject {
     }
 
     nonisolated static func thinkingLabels(for rawPrompt: String) async -> [String] {
-        let fallback = fallbackThinkingLabels(for: rawPrompt)
+        let fallback = quickThinkingLabels(for: rawPrompt)
         guard await OpenRouterService.shared.isConfigured else { return fallback }
         let prompt = """
         Användarens prompt:
@@ -106,7 +106,7 @@ final class PromptIntelligence: ObservableObject {
         return fallback
     }
 
-    nonisolated private static func fallbackThinkingLabels(for rawPrompt: String) -> [String] {
+    nonisolated static func quickThinkingLabels(for rawPrompt: String) -> [String] {
         let lower = rawPrompt.lowercased()
         if lower.contains("github") || lower.contains("repo") || lower.contains("kod") || lower.contains("swift") {
             return ["Läser projekt", "Tolkar kod", "Planerar svar"]

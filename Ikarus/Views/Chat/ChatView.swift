@@ -109,7 +109,9 @@ struct ChatView: View {
                     ZStack(alignment: .bottom) {
                         if messages.isEmpty {
                             emptyState
-                            promptChips
+                            if !inputFocused && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                promptChips
+                            }
                         } else {
                             messagesList
                         }
@@ -325,17 +327,23 @@ struct ChatView: View {
         hideKeyboard()
 
         let model = selectedModel
-        let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
+        let initialThinkingLabels = PromptIntelligence.quickThinkingLabels(for: userInput)
+        let assistantMessage = Message(
+            role: .assistant,
+            content: "",
+            thinkingSteps: chatThinkingSteps(initialThinkingLabels, activeIndex: 0),
+            isStreaming: true,
+            modelUsed: model.id
+        )
         let assistantMessageId = assistantMessage.id
         messages.append(assistantMessage)
 
         let settingsSnapshot = storageService.settings
-        let thinkingLabelsTask = Task.detached(priority: .userInitiated) {
-            await PromptIntelligence.thinkingLabels(for: userInput)
+        if !settingsSnapshot.incognitoMode {
+            persistCurrentChatThread(userInput: userInput)
         }
-        Task {
-            let labels = await thinkingLabelsTask.value
-            await playThinkingLabels(labels, assistantMessageId: assistantMessageId)
+        Task { @MainActor in
+            await playThinkingLabels(initialThinkingLabels, assistantMessageId: assistantMessageId)
         }
 
         let customInstructions = settingsSnapshot.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -383,14 +391,18 @@ struct ChatView: View {
                         onUpdate: { partial in
                             updateAssistantMessage(id: assistantMessageId) { message in
                                 message.content = partial.content
-                                message.thinkingSteps = partial.thinkingSteps.isEmpty ? nil : partial.thinkingSteps
+                                if !partial.thinkingSteps.isEmpty {
+                                    message.thinkingSteps = partial.thinkingSteps
+                                }
                                 message.isStreaming = true
                             }
                         }
                     )
                     await updateAssistantMessage(id: assistantMessageId) { message in
                         message.content = localResponse.content
-                        message.thinkingSteps = localResponse.thinkingSteps.isEmpty ? nil : localResponse.thinkingSteps
+                        if !localResponse.thinkingSteps.isEmpty {
+                            message.thinkingSteps = localResponse.thinkingSteps
+                        }
                         message.isStreaming = false
                     }
                 } else {
@@ -413,7 +425,9 @@ struct ChatView: View {
                             streamedThinking += chunk
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
                             updateAssistantMessage(id: assistantMessageId) { message in
-                                message.thinkingSteps = steps.isEmpty ? nil : steps
+                                if !steps.isEmpty {
+                                    message.thinkingSteps = steps
+                                }
                             }
                         },
                         onComplete: { usage in capturedUsage = usage }
@@ -432,6 +446,7 @@ struct ChatView: View {
                 }
 
                 await updateAssistantMessage(id: assistantMessageId) { message in
+                    message.thinkingSteps = Self.completeThinking(message.thinkingSteps)
                     message.isStreaming = false
                     message.timestamp = Date()
                 }
@@ -447,13 +462,7 @@ struct ChatView: View {
 
                 await MainActor.run {
                     if !incognitoMode {
-                        if currentThread == nil {
-                            currentThread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
-                            storageService.addThread(currentThread!)
-                        } else {
-                            currentThread?.messages = messages
-                            storageService.updateThread(currentThread!)
-                        }
+                        persistCurrentChatThread(userInput: userInput)
                     }
                 }
                 let assistantContent = await MainActor.run {
@@ -494,16 +503,46 @@ struct ChatView: View {
         // 2nd label: shown for 0.36 seconds before moving to the 3rd.
         // 3rd label: shown for at least 0.36 seconds, then remains visible until model streaming/reasoning replaces or completes it.
         // Tune the sleep below to adjust all three durations together.
-        for (index, label) in labels.prefix(3).enumerated() {
+        let visibleLabels = Array(labels.prefix(3))
+        for index in visibleLabels.indices {
             guard messages.first(where: { $0.id == assistantMessageId })?.isStreaming == true else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
-                let previous = message.thinkingSteps ?? []
-                let completed = previous.map { Message.ThinkingStep(id: $0.id, title: $0.title, isComplete: true, isAnimating: false) }
-                message.thinkingSteps = completed + [
-                    Message.ThinkingStep(title: label, isComplete: index == labels.prefix(3).count - 1, isAnimating: index != labels.prefix(3).count - 1)
-                ]
+                message.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
             }
             try? await Task.sleep(nanoseconds: 360_000_000)
+        }
+    }
+
+    private func chatThinkingSteps(_ labels: [String], activeIndex: Int) -> [Message.ThinkingStep] {
+        let visibleLabels = Array(labels.prefix(3))
+        return visibleLabels.enumerated().map { index, label in
+            Message.ThinkingStep(
+                title: label,
+                isComplete: index < activeIndex,
+                isAnimating: index == activeIndex
+            )
+        }
+    }
+
+    nonisolated private static func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
+        guard let steps, !steps.isEmpty else { return steps }
+        return steps.map { step in
+            Message.ThinkingStep(id: step.id, title: step.title, isComplete: true, isAnimating: false)
+        }
+    }
+
+    private func persistCurrentChatThread(userInput: String) {
+        if currentThread == nil {
+            let thread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
+            currentThread = thread
+            storageService.addThread(thread)
+        } else {
+            currentThread?.messages = messages
+            currentThread?.preview = messages.last(where: { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? userInput
+            currentThread?.timestamp = Date()
+            if let currentThread {
+                storageService.updateThread(currentThread)
+            }
         }
     }
 

@@ -272,9 +272,6 @@ struct CodeView: View {
                         MessageBubble(message: msg)
                             .id(msg.id)
                     }
-                    if isStreaming {
-                        streamingIndicator
-                    }
                     Color.clear.frame(height: 12).id("bottom")
                 }
                 .padding(.horizontal, 16)
@@ -296,35 +293,6 @@ struct CodeView: View {
                 }
             }
         }
-    }
-
-    private var streamingIndicator: some View {
-        HStack(spacing: 6) {
-            // ✦ Ikarus badge
-            HStack(spacing: 4) {
-                Text("✦")
-                    .font(.system(size: 10))
-                Text(selectedAgent.rawValue)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundColor(teal)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(teal.opacity(0.10))
-            .clipShape(Capsule())
-
-            // Pulsande dots
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { i in
-                    Circle()
-                        .fill(textFaint)
-                        .frame(width: 5, height: 5)
-                        .opacity(0.4)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
     }
 
     // MARK: - Input Bar
@@ -483,7 +451,8 @@ struct CodeView: View {
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = [
                         Message.ThinkingStep(title: "Router valde \(agentType.displayName)", isComplete: true),
-                        Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
+                        Message.ThinkingStep(title: "Samlar repo- och filkontext", isComplete: false, isAnimating: true),
+                        Message.ThinkingStep(title: "Förbereder svar", isComplete: false, isAnimating: false)
                     ]
                     message.isStreaming = true
                 }
@@ -816,24 +785,18 @@ struct CodeView: View {
     }
 
     private func initialAgentSteps(agent: AgentType, context: String) -> [Message.ThinkingStep] {
-        var steps = [
+        [
             Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
-            Message.ThinkingStep(title: github.currentRepo == nil ? "Ingen GitHub-repo vald" : "Läste repo, branch och buildstatus", isComplete: true)
+            Message.ThinkingStep(title: github.currentRepo == nil ? "Ingen repo vald" : "Läste repo och branch", isComplete: true),
+            Message.ThinkingStep(title: context.contains("Filutdrag för analys") ? "Analyserar filutdrag" : "Förbereder svar", isComplete: false, isAnimating: true)
         ]
-        if context.contains("Filutdrag för analys") {
-            steps.append(Message.ThinkingStep(title: "Hämtade relevanta filutdrag", isComplete: true))
-        }
-        if context.contains("Senaste commits") {
-            steps.append(Message.ThinkingStep(title: "Tog med senaste commits", isComplete: true))
-        }
-        steps.append(Message.ThinkingStep(title: "Förbereder fix, risk och verifiering", isComplete: false, isAnimating: true))
-        return steps
     }
 
     private func startingAgentSteps(agent: AgentType) -> [Message.ThinkingStep] {
         [
             Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
-            Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
+            Message.ThinkingStep(title: "Samlar repo- och filkontext", isComplete: false, isAnimating: true),
+            Message.ThinkingStep(title: "Förbereder svar", isComplete: false, isAnimating: false)
         ]
     }
 
@@ -845,7 +808,7 @@ struct CodeView: View {
             seen.insert(key)
             return true
         }
-        return merged.isEmpty ? nil : Array(merged.prefix(10))
+        return merged.isEmpty ? nil : Array(merged.prefix(3))
     }
 
     private func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
