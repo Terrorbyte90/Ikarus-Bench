@@ -87,7 +87,34 @@ struct MessageBubble: View {
     @ViewBuilder
     private var assistantMessage: some View {
         if message.isStreaming && message.content.isEmpty {
-            EmptyView()
+            // Show thinking steps or loading indicator while waiting for first chunk
+            if let steps = message.thinkingSteps, !steps.isEmpty {
+                ThinkingStepsView(steps: steps)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(assistantBubbleBackground)
+                    .overlay(assistantBubbleStroke)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+            } else {
+                // Fallback: animated loading dots
+                HStack(spacing: 6) {
+                    ForEach(0..<3) { i in
+                        Circle()
+                            .fill(textFaint)
+                            .frame(width: 6, height: 6)
+                            .opacity(1)
+                            .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(assistantBubbleBackground)
+                .overlay(assistantBubbleStroke)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+            }
         } else if message.isStreaming {
             Text(message.content)
                 .font(.system(size: 16, weight: .regular, design: .default))
@@ -95,7 +122,13 @@ struct MessageBubble: View {
                 .lineSpacing(7)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(assistantBubbleBackground)
+                .overlay(assistantBubbleStroke)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in

@@ -388,21 +388,17 @@ struct ChatView: View {
                         prompt: localPrompt,
                         modelId: model.id,
                         maxTokens: tokenBudget,
-                        onUpdate: { partial in
-                            updateAssistantMessage(id: assistantMessageId) { message in
+                        onUpdate: { @MainActor partial in
+                            self.updateAssistantMessage(id: assistantMessageId) { message in
                                 message.content = partial.content
-                                if !partial.thinkingSteps.isEmpty {
-                                    message.thinkingSteps = partial.thinkingSteps
-                                }
+                                message.thinkingSteps = partial.thinkingSteps.isEmpty ? nil : partial.thinkingSteps
                                 message.isStreaming = true
                             }
                         }
                     )
                     await updateAssistantMessage(id: assistantMessageId) { message in
                         message.content = localResponse.content
-                        if !localResponse.thinkingSteps.isEmpty {
-                            message.thinkingSteps = localResponse.thinkingSteps
-                        }
+                        message.thinkingSteps = localResponse.thinkingSteps.isEmpty ? nil : localResponse.thinkingSteps
                         message.isStreaming = false
                     }
                 } else {
@@ -414,23 +410,21 @@ struct ChatView: View {
                         temperature: 0.7,
                         maxTokens: tokenBudget,
                         thinking: useThinking,
-                        onChunk: { chunk in
+                        onChunk: { @MainActor chunk in
                             streamedContent += chunk
-                            updateAssistantMessage(id: assistantMessageId) { message in
+                            self.updateAssistantMessage(id: assistantMessageId) { message in
                                 message.content = streamedContent
                                 message.isStreaming = true
                             }
                         },
-                        onThinkingChunk: { chunk in
+                        onThinkingChunk: { @MainActor chunk in
                             streamedThinking += chunk
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
-                            updateAssistantMessage(id: assistantMessageId) { message in
-                                if !steps.isEmpty {
-                                    message.thinkingSteps = steps
-                                }
+                            self.updateAssistantMessage(id: assistantMessageId) { message in
+                                message.thinkingSteps = steps.isEmpty ? nil : steps
                             }
                         },
-                        onComplete: { usage in capturedUsage = usage }
+                        onComplete: { @MainActor usage in capturedUsage = usage }
                     )
                     let streamedContentSnapshot = streamedContent
                     let finalContent = await MainActor.run {
