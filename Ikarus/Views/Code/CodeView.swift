@@ -8,6 +8,12 @@ struct CodeView: View {
     @StateObject private var costTracker = CostTrackerService.shared
     @StateObject private var github = GitHubService.shared
     @StateObject private var agentRouter = AgentRouter.shared
+    @StateObject private var smartRouter = SmartAgentRouter.shared
+    @StateObject private var contextManager = CodeContextManager.shared
+    @StateObject private var conversationMemory = ConversationMemory.shared
+    @StateObject private var dependencyAnalyzer = CodeDependencyAnalyzer.shared
+    @StateObject private var qualityGate = CodeQualityGate.shared
+    @StateObject private var predictiveSuggestions = PredictiveSuggestions.shared
 
     @State private var selectedAgent: AgentMode = .auto
     @State private var routedAgent: AgentType?
@@ -93,6 +99,18 @@ struct CodeView: View {
         }
         .onAppear {
             selectedModel = AIModel.model(by: storage.settings.codeModelId) ?? AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
+
+            // Initiera CodeContext
+            Task { @MainActor in
+                contextManager.updateContext(
+                    branch: github.selectedBranch ?? "main",
+                    commits: [],
+                    changedFiles: [],
+                    buildStatus: .idle,
+                    repoPath: github.currentRepo?.fullName
+                )
+            }
+
             refreshBuildStatus()
         }
         .onChange(of: selectedModel) { model in
@@ -447,6 +465,14 @@ struct CodeView: View {
             let assistantMessageId = aiMsg.id
             messages.append(aiMsg)
 
+            // Lägg till konversation i minnet
+            conversationMemory.addMessage(
+                id: userMsg.id,
+                content: prompt,
+                agent: agentType,
+                context: contextManager.currentContext?.lastChangedFiles.joined(separator: ", ")
+            )
+
             do {
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = [
@@ -553,7 +579,10 @@ struct CodeView: View {
 
     private func agentType(for mode: AgentMode, prompt: String) -> AgentType {
         switch mode {
-        case .auto: return agentRouter.quickRoute(for: prompt)
+        case .auto:
+            // Använd SmartAgentRouter för intelligent routing baserat på context
+            let decision = smartRouter.smartRoute(for: prompt)
+            return decision.agent
         case .architect: return .architect
         case .coder: return .coder
         case .debug: return .debug
