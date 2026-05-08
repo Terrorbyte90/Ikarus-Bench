@@ -495,6 +495,7 @@ struct ChatView: View {
         // 3rd label: shown for at least 0.36 seconds, then remains visible until model streaming/reasoning replaces or completes it.
         // Tune the sleep below to adjust all three durations together.
         for (index, label) in labels.prefix(3).enumerated() {
+            guard messages.first(where: { $0.id == assistantMessageId })?.isStreaming == true else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
                 let previous = message.thinkingSteps ?? []
                 let completed = previous.map { Message.ThinkingStep(id: $0.id, title: $0.title, isComplete: true, isAnimating: false) }

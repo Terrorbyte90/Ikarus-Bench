@@ -17,6 +17,7 @@ struct GitHubSetupSheet: View {
     @State private var branchOptions: [String] = []
     @State private var showBranchPicker = false
     @State private var errorMessage: String? = nil
+    @State private var statusMessage: String? = nil
     @State private var showConnectedAlert = false
     @State private var newRepoName: String = ""
     @State private var newRepoPrivate: Bool = true
@@ -69,6 +70,13 @@ struct GitHubSetupSheet: View {
                             Text(error)
                                 .font(.system(size: 13))
                                 .foregroundColor(Color(hex: "FF3B30"))
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 8)
+                        }
+                        if let status = statusMessage {
+                            Text(status)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(teal)
                                 .padding(.horizontal, 20)
                                 .padding(.bottom, 8)
                         }
@@ -348,6 +356,7 @@ struct GitHubSetupSheet: View {
         guard !repoQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         isSearching = true
         errorMessage = nil
+        statusMessage = nil
 
         Task {
             do {
@@ -370,6 +379,7 @@ struct GitHubSetupSheet: View {
                 github.selectRepo(updated, branch: updated.selectedBranch)
                 updateConnectedRepo(updated)
                 searchResults.removeAll { $0.id == repo.id }
+                statusMessage = "Ansluten till \(updated.fullName) på \(updated.selectedBranch ?? updated.defaultBranch)."
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -399,13 +409,16 @@ struct GitHubSetupSheet: View {
     private func createRepo() {
         isRepoActionRunning = true
         errorMessage = nil
+        statusMessage = "Skapar repo..."
         Task {
             do {
                 let repo = try await github.createRepo(name: newRepoName, isPrivate: newRepoPrivate)
                 updateConnectedRepo(repo)
                 newRepoName = ""
+                statusMessage = "Skapade och valde \(repo.fullName)."
             } catch {
                 errorMessage = error.localizedDescription
+                statusMessage = nil
             }
             isRepoActionRunning = false
         }
@@ -414,13 +427,16 @@ struct GitHubSetupSheet: View {
     private func duplicateRepo() {
         isRepoActionRunning = true
         errorMessage = nil
+        statusMessage = "Klonar aktiv branch..."
         Task {
             do {
                 let repo = try await github.duplicateSelectedRepo(to: newRepoName, isPrivate: newRepoPrivate)
                 updateConnectedRepo(repo)
                 newRepoName = ""
+                statusMessage = "Klonade och valde \(repo.fullName) på \(repo.selectedBranch ?? repo.defaultBranch)."
             } catch {
                 errorMessage = error.localizedDescription
+                statusMessage = nil
             }
             isRepoActionRunning = false
         }

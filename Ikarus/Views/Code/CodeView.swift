@@ -453,6 +453,8 @@ struct CodeView: View {
     private func processNextQueuedPrompt() {
         guard !isStreaming, !queuedPrompts.isEmpty else { return }
         let prompt = queuedPrompts.removeFirst()
+        let model = selectedModel
+        let agentMode = selectedAgent
         let userMsg = Message(
             id: UUID().uuidString,
             role: .user,
@@ -462,9 +464,8 @@ struct CodeView: View {
         withAnimation { messages.append(userMsg) }
         isStreaming = true
 
-        Task {
-            var assistantMessageId: String?
-            let agentType = agentType(for: selectedAgent, prompt: prompt)
+        Task { @MainActor in
+            let agentType = agentType(for: agentMode, prompt: prompt)
             routedAgent = agentType
             agentRouter.setAgent(agentType)
             let aiMsg = Message(
@@ -473,39 +474,44 @@ struct CodeView: View {
                 content: "",
                 timestamp: Date(),
                 thinkingSteps: startingAgentSteps(agent: agentType),
-                modelUsed: selectedModel.id
+                modelUsed: model.id
             )
-            assistantMessageId = aiMsg.id
+            let assistantMessageId = aiMsg.id
             messages.append(aiMsg)
-            guard let index = messages.firstIndex(where: { $0.id == aiMsg.id }) else {
-                isStreaming = false
-                return
-            }
 
             do {
-                messages[index].thinkingSteps = [
-                    Message.ThinkingStep(title: "Router valde \(agentType.displayName)", isComplete: true),
-                    Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
-                ]
+                updateCodeMessage(id: assistantMessageId) { message in
+                    message.thinkingSteps = [
+                        Message.ThinkingStep(title: "Router valde \(agentType.displayName)", isComplete: true),
+                        Message.ThinkingStep(title: "Samlar repo-, branch- och filkontext", isComplete: false, isAnimating: true)
+                    ]
+                    message.isStreaming = true
+                }
                 let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
-                messages[index].thinkingSteps = initialAgentSteps(agent: agentType, context: codeContext)
-                if selectedModel.isLocal {
-                    messages[index].isStreaming = true
+                updateCodeMessage(id: assistantMessageId) { message in
+                    message.thinkingSteps = initialAgentSteps(agent: agentType, context: codeContext)
+                    message.isStreaming = true
+                }
+                if model.isLocal {
                     let result = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localCodePrompt(agent: agentType, context: codeContext, prompt: prompt),
-                        modelId: selectedModel.id,
+                        modelId: model.id,
                         maxTokens: 700,
                         onUpdate: { partial in
-                            messages[index].content = partial.content
-                            messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: partial.thinkingSteps)
-                            messages[index].isStreaming = true
+                            updateCodeMessage(id: assistantMessageId) { message in
+                                message.content = partial.content
+                                message.thinkingSteps = mergedThinking(existing: message.thinkingSteps, generated: partial.thinkingSteps)
+                                message.isStreaming = true
+                            }
                         }
                     )
-                    messages[index].content = result.content
-                    messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: result.thinkingSteps)
+                    updateCodeMessage(id: assistantMessageId) { message in
+                        message.content = result.content
+                        message.thinkingSteps = mergedThinking(existing: message.thinkingSteps, generated: result.thinkingSteps)
+                    }
                 } else {
                     var capturedUsage: OpenRouterUsage?
-                    let useThinking = storage.settings.isThinkingEnabled(for: selectedModel)
+                    let useThinking = storage.settings.isThinkingEnabled(for: model)
                     var requestMessages = [
                         OpenRouterMessage(role: "system", content: codeSystemPrompt(for: agentType, context: codeContext)),
                     ]
@@ -515,46 +521,65 @@ struct CodeView: View {
                     var streamedContent = ""
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
-                        model: selectedModel.openRouterSlug,
+                        model: model.openRouterSlug,
                         temperature: 0.7,
                         maxTokens: 900,
                         thinking: useThinking,
                         onChunk: { chunk in
                             streamedContent += chunk
-                            messages[index].content = streamedContent
-                            messages[index].isStreaming = true
+                            updateCodeMessage(id: assistantMessageId) { message in
+                                message.content = streamedContent
+                                message.isStreaming = true
+                            }
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
-                            messages[index].thinkingSteps = mergedThinking(existing: aiMsg.thinkingSteps, generated: steps)
+                            updateCodeMessage(id: assistantMessageId) { message in
+                                message.thinkingSteps = mergedThinking(existing: message.thinkingSteps, generated: steps)
+                            }
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
-                    let parsed = LocalResponseSanitizer.parse(messages[index].content)
-                    messages[index].content = parsed.content
-                    if !parsed.thinkingSteps.isEmpty {
-                        messages[index].thinkingSteps = mergedThinking(existing: messages[index].thinkingSteps, generated: parsed.thinkingSteps)
+                    let finalContent = messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContent
+                    let parsed = LocalResponseSanitizer.parse(finalContent)
+                    updateCodeMessage(id: assistantMessageId) { message in
+                        message.content = parsed.content
+                        if !parsed.thinkingSteps.isEmpty {
+                            message.thinkingSteps = mergedThinking(existing: message.thinkingSteps, generated: parsed.thinkingSteps)
+                        }
                     }
                     if let usage = capturedUsage {
-                        costTracker.addCost(model: selectedModel, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
-                        messages[index].responseCost = openRouter.calculateCost(usage: usage, model: selectedModel)
+                        costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
+                        updateCodeMessage(id: assistantMessageId) { message in
+                            message.responseCost = openRouter.calculateCost(usage: usage, model: model)
+                        }
                     }
                 }
-                messages[index].thinkingSteps = completeThinking(messages[index].thinkingSteps)
-                messages[index].isStreaming = false
-                messages[index].timestamp = Date()
+                updateCodeMessage(id: assistantMessageId) { message in
+                    message.thinkingSteps = completeThinking(message.thinkingSteps)
+                    message.isStreaming = false
+                    message.timestamp = Date()
+                }
                 saveCurrentCodeThread(userPrompt: prompt)
             } catch {
-                let targetIndex = assistantMessageId.flatMap { id in messages.firstIndex(where: { $0.id == id }) } ?? index
-                messages[targetIndex].content = "Jag kunde inte köra kodagenten just nu.\n\n`\(error.localizedDescription)`"
-                messages[targetIndex].thinkingSteps = completeThinking(messages[targetIndex].thinkingSteps)
-                messages[targetIndex].isStreaming = false
+                updateCodeMessage(id: assistantMessageId) { message in
+                    message.content = "Jag kunde inte köra kodagenten just nu.\n\n`\(error.localizedDescription)`"
+                    message.thinkingSteps = completeThinking(message.thinkingSteps)
+                    message.isStreaming = false
+                    message.timestamp = Date()
+                }
                 saveCurrentCodeThread(userPrompt: prompt)
             }
             isStreaming = false
             processNextQueuedPrompt()
         }
+    }
+
+    @MainActor
+    private func updateCodeMessage(id: String, update: (inout Message) -> Void) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        update(&messages[index])
     }
 
     private func agentType(for mode: AgentMode, prompt: String) -> AgentType {
