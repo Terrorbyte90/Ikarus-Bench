@@ -490,6 +490,11 @@ struct ChatView: View {
 
     @MainActor
     private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
+        // Timing for the three visible chat thinking labels:
+        // 1st label: shown for 0.36 seconds before moving to the 2nd.
+        // 2nd label: shown for 0.36 seconds before moving to the 3rd.
+        // 3rd label: shown for at least 0.36 seconds, then remains visible until model streaming/reasoning replaces or completes it.
+        // Tune the sleep below to adjust all three durations together.
         for (index, label) in labels.prefix(3).enumerated() {
             updateAssistantMessage(id: assistantMessageId) { message in
                 let previous = message.thinkingSteps ?? []
