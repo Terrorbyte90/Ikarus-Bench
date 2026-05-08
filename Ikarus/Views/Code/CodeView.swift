@@ -14,6 +14,10 @@ struct CodeView: View {
     @StateObject private var dependencyAnalyzer = CodeDependencyAnalyzer.shared
     @StateObject private var qualityGate = CodeQualityGate.shared
     @StateObject private var predictiveSuggestions = PredictiveSuggestions.shared
+    @StateObject private var conversationIntelligence = ConversationIntelligence.shared
+    @StateObject private var riskPredictionEngine = RiskPredictionEngine.shared
+    @StateObject private var architectureIntelligence = ArchitectureIntelligence.shared
+    @StateObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
 
     @State private var selectedAgent: AgentMode = .auto
     @State private var routedAgent: AgentType?
@@ -473,6 +477,18 @@ struct CodeView: View {
                 context: contextManager.currentContext?.lastChangedFiles.joined(separator: ", ")
             )
 
+            // Spåra konversation för intelligens
+            conversationIntelligence.addMessage(
+                id: userMsg.id,
+                content: prompt,
+                agent: agentType,
+                context: nil
+            )
+
+            // Bedöm risk innan exekvering
+            let changedFiles = contextManager.currentContext?.lastChangedFiles ?? []
+            let riskAssessment = riskPredictionEngine.assessRisk(for: prompt, changedFiles: changedFiles)
+
             do {
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = [
@@ -551,11 +567,30 @@ struct CodeView: View {
                         }
                     }
                 }
+                let finalMsg = messages.first(where: { $0.id == assistantMessageId })
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = completeThinking(message.thinkingSteps)
                     message.isStreaming = false
                     message.timestamp = Date()
                 }
+
+                // Spåra assistantsvar i konversationsintelligensen
+                if let finalMsg = finalMsg {
+                    conversationIntelligence.addMessage(
+                        id: assistantMessageId,
+                        content: finalMsg.content,
+                        agent: agentType,
+                        context: nil
+                    )
+                }
+
+                // Registrera agentprestanda (feedback antas vara "accepted" för framgångsrika svar)
+                adaptivePersonality.recordAgentResponse(
+                    agent: agentType,
+                    responseTime: Date().timeIntervalSince(userMsg.timestamp),
+                    feedback: .accepted
+                )
+
                 saveCurrentCodeThread(userPrompt: prompt)
             } catch {
                 updateCodeMessage(id: assistantMessageId) { message in
@@ -564,6 +599,14 @@ struct CodeView: View {
                     message.isStreaming = false
                     message.timestamp = Date()
                 }
+
+                // Registrera fel som negativ feedback
+                adaptivePersonality.recordAgentResponse(
+                    agent: agentType,
+                    responseTime: Date().timeIntervalSince(userMsg.timestamp),
+                    feedback: .rejected
+                )
+
                 saveCurrentCodeThread(userPrompt: prompt)
             }
             isStreaming = false
@@ -580,9 +623,16 @@ struct CodeView: View {
     private func agentType(for mode: AgentMode, prompt: String) -> AgentType {
         switch mode {
         case .auto:
-            // Använd SmartAgentRouter för intelligent routing baserat på context
-            let decision = smartRouter.smartRoute(for: prompt)
-            return decision.agent
+            // Multi-layer intelligent routing: SmartRouter + AdaptivePersonality
+            let smartDecision = smartRouter.smartRoute(for: prompt)
+            let adaptiveRecommendation = adaptivePersonality.selectOptimalAgent(for: prompt)
+
+            // If SmartRouter and Adaptive agree, high confidence. Otherwise use SmartRouter.
+            if smartDecision.agent == adaptiveRecommendation {
+                return smartDecision.agent
+            }
+            // SmartRouter gets priority for context-aware decisions
+            return smartDecision.agent
         case .architect: return .architect
         case .coder: return .coder
         case .debug: return .debug
