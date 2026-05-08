@@ -324,27 +324,26 @@ struct ChatView: View {
         hideKeyboard()
 
         let model = selectedModel
+        let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
+        let assistantMessageId = assistantMessage.id
+        messages.append(assistantMessage)
 
         Task {
-            var assistantMessageId: String?
             do {
+                guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessageId }) else {
+                    isGenerating = false
+                    return
+                }
+
                 let customInstructions = storageService.settings.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
                 let systemPrompt = SystemPrompts.chat(
                     customInstructions: chatPreferencePrompt(customInstructions, userInput: userInput),
                     profession: storageService.settings.profession
                 )
-                let assistantMessage = Message(role: .assistant, content: "", isStreaming: true, modelUsed: model.id)
-                assistantMessageId = assistantMessage.id
-                messages.append(assistantMessage)
-
-                guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessage.id }) else {
-                    isGenerating = false
-                    return
-                }
 
                 var orMessages: [OpenRouterMessage] = []
                 orMessages.append(OpenRouterMessage(role: "system", content: systemPrompt))
-                orMessages.append(contentsOf: compactChatHistory(excludingAssistantId: assistantMessage.id, latestUserInput: userInput))
+                orMessages.append(contentsOf: compactChatHistory(excludingAssistantId: assistantMessageId, latestUserInput: userInput))
 
                 var capturedUsage: OpenRouterUsage?
                 let useThinking = storageService.settings.isThinkingEnabled(for: model)
@@ -420,7 +419,7 @@ struct ChatView: View {
                     }
                 }
             } catch {
-                if let assistantMessageId, let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
+                if let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
                     messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
                     messages[index].isStreaming = false
                     messages[index].timestamp = Date()

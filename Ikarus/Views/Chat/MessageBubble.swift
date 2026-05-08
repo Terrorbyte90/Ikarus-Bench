@@ -99,6 +99,20 @@ struct MessageBubble: View {
             .overlay(assistantBubbleStroke)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+        } else if message.isStreaming {
+            Text(message.content)
+                .font(.system(size: 16, weight: .regular, design: .default))
+                .foregroundColor(textPrimary)
+                .lineSpacing(7)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(assistantBubbleBackground)
+                .overlay(assistantBubbleStroke)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in
