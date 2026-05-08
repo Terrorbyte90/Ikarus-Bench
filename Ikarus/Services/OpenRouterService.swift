@@ -240,8 +240,7 @@ class OpenRouterService: ObservableObject {
             "model": model,
             "messages": messages.map { $0.toDict() },
             "temperature": temperature,
-            "stream": stream,
-            "provider": ["sort": "latency"]
+            "stream": stream
         ]
         if let maxTokens {
             body["max_tokens"] = maxTokens
@@ -266,6 +265,7 @@ class OpenRouterService: ObservableObject {
         request.setValue("https://ikarus.app", forHTTPHeaderField: "HTTP-Referer")
         request.setValue("Ikarus", forHTTPHeaderField: "X-Title")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }

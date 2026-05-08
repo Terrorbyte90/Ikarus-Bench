@@ -151,7 +151,6 @@ final class MemorySystem: ObservableObject {
             .map(\.0)
 
         guard !ranked.isEmpty else { return "" }
-        markUsed(ids: ranked.map(\.id))
         return "### Relevanta minnen\n" + ranked.map { "- [\($0.category.rawValue)] \($0.content)" }.joined(separator: "\n")
     }
 

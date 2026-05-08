@@ -60,7 +60,7 @@ struct AppSettings: Codable {
     
     static var `default`: AppSettings {
         AppSettings(
-            selectedModelId: "qwen1.7b",
+            selectedModelId: "grok-4.1-fast",
             codeModelId: "qwen3.6-plus",
             discoveryModelId: "qwen1.7b",
             imageGenModelId: "black-forest-labs/flux.2-klein-4b",

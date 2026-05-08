@@ -358,7 +358,7 @@ struct AIModel: Identifiable, Hashable, Codable {
         )
     ]
     
-    static let defaultModel = AIModel.allModels.first { $0.id == "qwen1.7b" }!
+    static let defaultModel = AIModel.allModels.first { $0.id == "grok-4.1-fast" }!
 
     static let imageGenerationModels: [AIModel] = [
         AIModel(

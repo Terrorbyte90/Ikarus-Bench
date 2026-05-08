@@ -344,13 +344,15 @@ struct ChatView: View {
 
                 var orMessages: [OpenRouterMessage] = []
                 orMessages.append(OpenRouterMessage(role: "system", content: systemPrompt))
-                for msg in messages.prefix(messages.count - 1).suffix(12) {
-                    orMessages.append(OpenRouterMessage(role: msg.role.rawValue, content: msg.content))
-                }
+                orMessages.append(contentsOf: compactChatHistory(excludingAssistantId: assistantMessage.id, latestUserInput: userInput))
 
                 var capturedUsage: OpenRouterUsage?
                 let useThinking = storageService.settings.isThinkingEnabled(for: model)
                 if model.isLocal {
+                    if !LocalModelService.shared.isModelLoaded || LocalModelService.shared.loadedModelId != model.id {
+                        messages[messageIndex].content = "Startar \(model.name) lokalt..."
+                        messages[messageIndex].isStreaming = true
+                    }
                     let localResponse = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localChatPrompt(
                             systemPrompt: systemPrompt,
@@ -434,6 +436,29 @@ struct ChatView: View {
         guard !attachments.isEmpty else { return prompt }
         let names = attachments.map { "- \($0.fileName) (\($0.fileType.rawValue))" }.joined(separator: "\n")
         return "\(prompt)\n\nBilagor:\n\(names)"
+    }
+
+    private func compactChatHistory(excludingAssistantId: String, latestUserInput: String) -> [OpenRouterMessage] {
+        messages
+            .filter { $0.id != excludingAssistantId }
+            .filter { $0.role == .user || $0.role == .assistant }
+            .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .suffix(6)
+            .map { message in
+                let content: String
+                if message.role == .user && message.content == latestUserInput {
+                    content = promptWithAttachmentContext(message.content, attachments: message.attachments ?? [])
+                } else {
+                    content = compactHistoryContent(message.content, limit: message.role == .assistant ? 1_600 : 1_200)
+                }
+                return OpenRouterMessage(role: message.role.rawValue, content: content)
+            }
+    }
+
+    private func compactHistoryContent(_ content: String, limit: Int) -> String {
+        let cleaned = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count > limit else { return cleaned }
+        return String(cleaned.prefix(limit)) + "\n\n[tidigare svar trunkerat för snabbare streaming]"
     }
 
     private func chatPreferencePrompt(_ customInstructions: String, userInput: String) -> String? {
