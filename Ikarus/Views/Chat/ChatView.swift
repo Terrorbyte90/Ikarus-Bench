@@ -328,107 +328,142 @@ struct ChatView: View {
         let assistantMessageId = assistantMessage.id
         messages.append(assistantMessage)
 
-        Task {
+        let settingsSnapshot = storageService.settings
+        let customInstructions = settingsSnapshot.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let systemPrompt = SystemPrompts.chat(
+            customInstructions: chatPreferencePrompt(customInstructions, userInput: userInput),
+            profession: settingsSnapshot.profession
+        )
+        let remoteMessages = [
+            OpenRouterMessage(role: "system", content: systemPrompt)
+        ] + compactChatHistory(excludingAssistantId: assistantMessageId, latestUserInput: userInput)
+        let localPrompt = localChatPrompt(
+            systemPrompt: systemPrompt,
+            userInput: promptWithAttachmentContext(userInput, attachments: outgoingAttachments)
+        )
+        let useThinking = settingsSnapshot.isThinkingEnabled(for: model)
+        let tokenBudget = responseTokenBudget
+        let incognitoMode = settingsSnapshot.incognitoMode
+
+        Task.detached(priority: .userInitiated) {
             do {
-                guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessageId }) else {
-                    isGenerating = false
-                    return
-                }
-
-                let customInstructions = storageService.settings.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                let systemPrompt = SystemPrompts.chat(
-                    customInstructions: chatPreferencePrompt(customInstructions, userInput: userInput),
-                    profession: storageService.settings.profession
-                )
-
-                var orMessages: [OpenRouterMessage] = []
-                orMessages.append(OpenRouterMessage(role: "system", content: systemPrompt))
-                orMessages.append(contentsOf: compactChatHistory(excludingAssistantId: assistantMessageId, latestUserInput: userInput))
-
                 var capturedUsage: OpenRouterUsage?
-                let useThinking = storageService.settings.isThinkingEnabled(for: model)
                 if model.isLocal {
-                    if !LocalModelService.shared.isModelLoaded || LocalModelService.shared.loadedModelId != model.id {
-                        messages[messageIndex].content = "Startar \(model.name) lokalt..."
-                        messages[messageIndex].isStreaming = true
+                    let shouldShowLocalStart = await MainActor.run {
+                        !LocalModelService.shared.isModelLoaded || LocalModelService.shared.loadedModelId != model.id
+                    }
+                    if shouldShowLocalStart {
+                        await updateAssistantMessage(id: assistantMessageId) { message in
+                            message.content = "Startar \(model.name) lokalt..."
+                            message.isStreaming = true
+                        }
                     }
                     let localResponse = await LocalModelService.shared.streamResponseWithThinking(
-                        prompt: localChatPrompt(
-                            systemPrompt: systemPrompt,
-                            userInput: promptWithAttachmentContext(userInput, attachments: outgoingAttachments)
-                        ),
+                        prompt: localPrompt,
                         modelId: model.id,
                         onUpdate: { partial in
-                            messages[messageIndex].content = partial.content
-                            messages[messageIndex].thinkingSteps = partial.thinkingSteps.isEmpty ? nil : partial.thinkingSteps
-                            messages[messageIndex].isStreaming = true
+                            updateAssistantMessage(id: assistantMessageId) { message in
+                                message.content = partial.content
+                                message.thinkingSteps = partial.thinkingSteps.isEmpty ? nil : partial.thinkingSteps
+                                message.isStreaming = true
+                            }
                         }
                     )
-                    messages[messageIndex].content = localResponse.content
-                    messages[messageIndex].thinkingSteps = localResponse.thinkingSteps.isEmpty ? nil : localResponse.thinkingSteps
-                    messages[messageIndex].isStreaming = false
+                    await updateAssistantMessage(id: assistantMessageId) { message in
+                        message.content = localResponse.content
+                        message.thinkingSteps = localResponse.thinkingSteps.isEmpty ? nil : localResponse.thinkingSteps
+                        message.isStreaming = false
+                    }
                 } else {
                     var streamedThinking = ""
                     var streamedContent = ""
-                    try await openRouterService.streamChatCompletion(
-                        messages: orMessages,
+                    try await OpenRouterService.shared.streamChatCompletion(
+                        messages: remoteMessages,
                         model: model.openRouterSlug,
-                        maxTokens: responseTokenBudget,
+                        maxTokens: tokenBudget,
                         thinking: useThinking,
                         onChunk: { chunk in
                             streamedContent += chunk
-                            messages[messageIndex].content = streamedContent
-                            messages[messageIndex].isStreaming = true
+                            updateAssistantMessage(id: assistantMessageId) { message in
+                                message.content = streamedContent
+                                message.isStreaming = true
+                            }
                         },
                         onThinkingChunk: { chunk in
                             streamedThinking += chunk
                             let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
-                            messages[messageIndex].thinkingSteps = steps.isEmpty ? nil : steps
+                            updateAssistantMessage(id: assistantMessageId) { message in
+                                message.thinkingSteps = steps.isEmpty ? nil : steps
+                            }
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
-                    let parsed = LocalResponseSanitizer.parse(messages[messageIndex].content)
-                    messages[messageIndex].content = parsed.content
-                    if !parsed.thinkingSteps.isEmpty {
-                        messages[messageIndex].thinkingSteps = parsed.thinkingSteps
+                    let finalContent = await MainActor.run {
+                        messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContent
+                    }
+                    let parsed = LocalResponseSanitizer.parse(finalContent)
+                    await updateAssistantMessage(id: assistantMessageId) { message in
+                        message.content = parsed.content
+                        if !parsed.thinkingSteps.isEmpty {
+                            message.thinkingSteps = parsed.thinkingSteps
+                        }
                     }
                 }
 
-                messages[messageIndex].isStreaming = false
-                messages[messageIndex].timestamp = Date()
-
+                await updateAssistantMessage(id: assistantMessageId) { message in
+                    message.isStreaming = false
+                    message.timestamp = Date()
+                }
                 if let usage = capturedUsage {
-                    costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
-                    let responseCost = openRouterService.calculateCost(usage: usage, model: model)
-                    messages[messageIndex].responseCost = responseCost
-                }
-
-                if !storageService.settings.incognitoMode {
-                    if currentThread == nil {
-                        currentThread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
-                        storageService.addThread(currentThread!)
-                    } else {
-                        currentThread?.messages = messages
-                        storageService.updateThread(currentThread!)
+                    let responseCost = OpenRouterService.shared.calculateCost(usage: usage, model: model)
+                    await MainActor.run {
+                        costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
+                    }
+                    await updateAssistantMessage(id: assistantMessageId) { message in
+                        message.responseCost = responseCost
                     }
                 }
-                if messages.indices.contains(messageIndex) {
-                    let assistant = messages[messageIndex]
+
+                await MainActor.run {
+                    if !incognitoMode {
+                        if currentThread == nil {
+                            currentThread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
+                            storageService.addThread(currentThread!)
+                        } else {
+                            currentThread?.messages = messages
+                            storageService.updateThread(currentThread!)
+                        }
+                    }
+                }
+                let assistantContent = await MainActor.run {
+                    messages.first(where: { $0.id == assistantMessageId })?.content
+                }
+                if let assistantContent {
                     Task {
-                        await MemorySystem.shared.autoExtract(from: assistant.content, userMessage: userInput)
+                        await MemorySystem.shared.autoExtract(from: assistantContent, userMessage: userInput)
                     }
                 }
             } catch {
-                if let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
-                    messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
-                    messages[index].isStreaming = false
-                    messages[index].timestamp = Date()
-                } else {
-                    messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                await MainActor.run {
+                    if let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
+                        messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
+                        messages[index].isStreaming = false
+                        messages[index].timestamp = Date()
+                    } else {
+                        messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                    }
                 }
             }
-            isGenerating = false
+            await MainActor.run {
+                isGenerating = false
+            }
         }
+    }
+
+    @MainActor
+    private func updateAssistantMessage(id: String, update: (inout Message) -> Void) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        update(&messages[index])
     }
 
     private func promptWithAttachmentContext(_ prompt: String, attachments: [Message.Attachment]) -> String {
