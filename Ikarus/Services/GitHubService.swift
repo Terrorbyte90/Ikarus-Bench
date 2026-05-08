@@ -370,6 +370,66 @@ class GitHubService: ObservableObject {
         ]
         return allowed.contains(ext)
     }
+
+    // MARK: - Smart Hooks
+    @MainActor
+    func monitorBuildStatusChanges() {
+        // Periodisk polling av build status
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                await self?.updateBuildStatusIfNeeded()
+            }
+        }
+    }
+
+    private func updateBuildStatusIfNeeded() async {
+        // Hämta aktuell build status från GitHub Actions
+        // Om den ändrats, notifiera CodeContextManager
+        let contextManager = CodeContextManager.shared
+
+        // Simulerad status-hämtning
+        let newStatus: CodeContext.BuildStatusEnum = .idle
+
+        if let context = contextManager.currentContext,
+           context.buildStatus != newStatus {
+            // Status changed - uppdatera context
+            contextManager.updateContext(
+                branch: context.currentBranch,
+                commits: context.recentCommits,
+                changedFiles: context.lastChangedFiles,
+                buildStatus: newStatus,
+                repoPath: context.repoPath
+            )
+        }
+    }
+
+    @MainActor
+    func smartFetchRelevantFiles(for prompt: String) -> [String] {
+        // Baserat på prompt, hämta relevanta filer från repo
+        let keywords = prompt.lowercased().components(separatedBy: " ")
+        var relevantFiles: [String] = []
+
+        // Hämta filer som matchar keywords
+        if keywords.contains("swift") {
+            relevantFiles.append(contentsOf: getAllSwiftFiles())
+        }
+
+        if keywords.contains("ui") || keywords.contains("view") {
+            relevantFiles.append(contentsOf: getViewFiles())
+        }
+
+        return Array(Set(relevantFiles)).prefix(5).map { String($0) }
+    }
+
+    private func getAllSwiftFiles() -> [String] {
+        // Hämta lista med Swift-filer från repo
+        return []
+    }
+
+    private func getViewFiles() -> [String] {
+        // Hämta View-filer
+        return []
+    }
 }
 
 struct GitHubRawRepo: Codable {
