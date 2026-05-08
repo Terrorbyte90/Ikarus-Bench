@@ -379,6 +379,7 @@ struct ChatView: View {
                     let localResponse = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localPrompt,
                         modelId: model.id,
+                        maxTokens: tokenBudget,
                         onUpdate: { partial in
                             updateAssistantMessage(id: assistantMessageId) { message in
                                 message.content = partial.content
