@@ -18,8 +18,15 @@ struct CodeView: View {
     @StateObject private var riskPredictionEngine = RiskPredictionEngine.shared
     @StateObject private var architectureIntelligence = ArchitectureIntelligence.shared
     @StateObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
+    @StateObject private var thinkingStepsGenerator = ThinkingStepsGenerator.shared
+    @StateObject private var promptTemplateService = PromptTemplateService.shared
+    @StateObject private var errorRecoveryManager = ErrorRecoveryManager.shared
+    @StateObject private var conversationExporter = ConversationExporter.shared
 
     @State private var selectedAgent: AgentMode = .auto
+    @State private var showConversationInsights = false
+    @State private var showExportOptions = false
+    @State private var exportFormat: ConversationExporter.ExportFormat = .markdown
     @State private var routedAgent: AgentType?
     @State private var selectedModel: AIModel = AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
     @State private var inputText: String = ""
@@ -86,12 +93,40 @@ struct CodeView: View {
                             selectedModel = model
                         }
                     }
+
+                    // Smart Prompt Templates when input is focused
+                    if inputFocused {
+                        let suggested = promptTemplateService.suggestTemplates(
+                            for: contextManager.currentContext?.lastChangedFiles.first,
+                            agentType: agentType(for: selectedAgent, prompt: "")
+                        )
+                        if !suggested.isEmpty {
+                            SmartPromptTemplates(templates: suggested) { prompt in
+                                inputText = prompt
+                            }
+                        }
+                    }
+
                     inputBar
                 }
                 .padding(.top, 4)
                 .padding(.bottom, codeInputBottomPadding(in: geometry))
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
+            // Gesture controls: Swipe to change agents
+            .gesture(
+                DragGesture()
+                    .onEnded { value in
+                        let threshold: CGFloat = 50
+                        if value.translation.width > threshold {
+                            // Swipe right: Previous agent
+                            swipeAgent(direction: .previous)
+                        } else if value.translation.width < -threshold {
+                            // Swipe left: Next agent
+                            swipeAgent(direction: .next)
+                        }
+                    }
+            )
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -100,6 +135,74 @@ struct CodeView: View {
             ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showConversationInsights) {
+            NavigationView {
+                VStack {
+                    ConversationInsightsPanel(
+                        conversationIntelligence: conversationIntelligence,
+                        adaptivePersonality: adaptivePersonality
+                    )
+                    .padding()
+
+                    Spacer()
+                }
+                .navigationTitle("Conversation Insights")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Done") {
+                            showConversationInsights = false
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showExportOptions) {
+            NavigationView {
+                VStack(spacing: 16) {
+                    Text("Export Conversation")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    ForEach(ConversationExporter.ExportFormat.allCases, id: \.self) { format in
+                        Button {
+                            let content = conversationExporter.getExportContent(
+                                messages: messages,
+                                format: format,
+                                title: "Code Conversation"
+                            )
+                            UIPasteboard.general.string = content
+                            showExportOptions = false
+                        } label: {
+                            HStack {
+                                Image(systemName: "doc.text")
+                                    .foregroundColor(teal)
+                                Text(format.rawValue)
+                                    .foregroundColor(textPrimary)
+                                Spacer()
+                                Image(systemName: "arrow.right")
+                                    .foregroundColor(textMuted)
+                            }
+                            .padding()
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+
+                    Spacer()
+                }
+                .padding()
+                .navigationTitle("Export")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("Cancel") {
+                            showExportOptions = false
+                        }
+                    }
+                }
+            }
         }
         .onAppear {
             selectedModel = AIModel.model(by: storage.settings.codeModelId) ?? AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
@@ -205,6 +308,28 @@ struct CodeView: View {
                 )
             }
             .buttonStyle(.plain)
+
+            Button {
+                showConversationInsights.toggle()
+            } label: {
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(teal)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white)
+                    .clipShape(Circle())
+            }
+
+            Button {
+                showExportOptions.toggle()
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(teal)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white)
+                    .clipShape(Circle())
+            }
 
             Button {
                 handleBuildStatusTap()
@@ -391,9 +516,23 @@ struct CodeView: View {
             .padding(.bottom, 10)
         }
         .background(
+            // Theme Improvement: Glassmorphism effect
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white)
+                .fill(
+                    LinearGradient(
+                        gradient: Gradient(colors: [
+                            Color.white.opacity(0.95),
+                            Color.white.opacity(0.90)
+                        ]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .shadow(color: Color.black.opacity(0.075), radius: 18, x: 0, y: 7)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.white.opacity(0.6), lineWidth: 0.5)
+                )
         )
         .padding(.horizontal, 14)
         .padding(.top, 8)
@@ -438,6 +577,31 @@ struct CodeView: View {
         dismissKeyboard()
         queuedPrompts.append(prompt)
         processNextQueuedPrompt()
+    }
+
+    // MARK: - Gesture Controls: Swipe to switch agents
+    private func swipeAgent(direction: SwipeDirection) {
+        let agents: [AgentMode] = [.auto, .architect, .coder, .debug, .plan, .chat]
+        guard let currentIndex = agents.firstIndex(of: selectedAgent) else { return }
+
+        let nextIndex: Int
+        switch direction {
+        case .previous:
+            nextIndex = currentIndex == 0 ? agents.count - 1 : currentIndex - 1
+        case .next:
+            nextIndex = currentIndex == agents.count - 1 ? 0 : currentIndex + 1
+        }
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedAgent = agents[nextIndex]
+            if selectedAgent != .auto, let model = AIModel.model(by: selectedAgent.defaultModel) {
+                selectedModel = model
+            }
+        }
+    }
+
+    private enum SwipeDirection {
+        case previous, next
     }
 
     private func processNextQueuedPrompt() {
@@ -489,13 +653,16 @@ struct CodeView: View {
             let changedFiles = contextManager.currentContext?.lastChangedFiles ?? []
             let riskAssessment = riskPredictionEngine.assessRisk(for: prompt, changedFiles: changedFiles)
 
+            // Generera thinking steps baserat på prompten
+            let generatedSteps = await thinkingStepsGenerator.generateThinkingSteps(for: prompt, agent: agentType)
+
             do {
                 updateCodeMessage(id: assistantMessageId) { message in
-                    message.thinkingSteps = [
-                        Message.ThinkingStep(title: "Router valde \(agentType.displayName)", isComplete: true),
-                        Message.ThinkingStep(title: "Samlar repo- och filkontext", isComplete: false, isAnimating: true),
+                    message.thinkingSteps = generatedSteps.isEmpty ? [
+                        Message.ThinkingStep(title: "Analyserar prompt", isComplete: false, isAnimating: true),
+                        Message.ThinkingStep(title: "Samlar kontext", isComplete: false, isAnimating: false),
                         Message.ThinkingStep(title: "Förbereder svar", isComplete: false, isAnimating: false)
-                    ]
+                    ] : generatedSteps
                     message.isStreaming = true
                 }
                 let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
@@ -593,8 +760,23 @@ struct CodeView: View {
 
                 saveCurrentCodeThread(userPrompt: prompt)
             } catch {
+                // Hantera fel med recovery strategy
+                let recovery = errorRecoveryManager.handleAPIError(error, primaryModel: model.openRouterSlug)
+
+                var errorMessage = "⚠️ Fel uppstod: \(recovery.error)\n\n"
+                errorMessage += "**Återhämtningsstrategi:**\n"
+                for (idx, step) in recovery.recoverySteps.enumerated() {
+                    errorMessage += "\(idx + 1). \(step)\n"
+                }
+
+                if errorRecoveryManager.shouldRetry() {
+                    errorMessage += "\n🔄 Försöker igen (försök \(recovery.retryCount)/3)..."
+                } else {
+                    errorMessage += "\n❌ Max försök nådd. Kontrollera inställningarna."
+                }
+
                 updateCodeMessage(id: assistantMessageId) { message in
-                    message.content = "Jag kunde inte köra kodagenten just nu.\n\n`\(error.localizedDescription)`"
+                    message.content = errorMessage
                     message.thinkingSteps = completeThinking(message.thinkingSteps)
                     message.isStreaming = false
                     message.timestamp = Date()
@@ -606,6 +788,16 @@ struct CodeView: View {
                     responseTime: Date().timeIntervalSince(userMsg.timestamp),
                     feedback: .rejected
                 )
+
+                // Automatic retry med exponential backoff om möjligt
+                if errorRecoveryManager.shouldRetry() {
+                    let waitTime = errorRecoveryManager.backoffWaitTime()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + waitTime) {
+                        // Re-queue the prompt för retry
+                        self.queuedPrompts.insert(prompt, at: 0)
+                        self.processNextQueuedPrompt()
+                    }
+                }
 
                 saveCurrentCodeThread(userPrompt: prompt)
             }
