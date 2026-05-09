@@ -39,6 +39,7 @@ struct CodeView: View {
     @State private var keyboardFrame: CGRect = .zero
     @State private var queuedPrompts: [String] = []
     @State private var lastBuildRefresh: Date = .distantPast
+    @State private var isBuildTriggering: Bool = false
     @FocusState private var inputFocused: Bool
 
     private let teal        = Color(hex: "2A7A7F")
@@ -404,7 +405,9 @@ struct CodeView: View {
             .onChange(of: messages.count) { _, _ in
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onChange(of: messages.last?.content ?? "") { _, _ in
+            // Trigga scroll vid streaming-uppdateringar. Vi jämför content-längd istället för
+            // hela strängen för att undvika dyr string-equality vid stora svar.
+            .onChange(of: messages.last?.content.count ?? 0) { _, _ in
                 withAnimation(.linear(duration: 0.12)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
@@ -719,17 +722,26 @@ struct CodeView: View {
                     feedback: .accepted
                 )
 
+                // Återställ retry-räknaren efter ett lyckat svar så nästa konversation startar fräscht.
+                errorRecoveryManager.resetRetryCounter()
+
                 saveCurrentCodeThread(userPrompt: prompt)
+
+                isStreaming = false
+                processNextQueuedPrompt()
             } catch {
-                // Hantera fel med recovery strategy
+                // Hantera fel med recovery strategy.
+                // handleAPIError inkrementerar retryAttempts — spara snapshots av räknaren INNAN
+                // vi bestämmer om vi ska visa retry-text och om vi faktiskt ska retry.
                 let recovery = errorRecoveryManager.handleAPIError(error, primaryModel: model.openRouterSlug)
+                let willRetry = errorRecoveryManager.shouldRetry()
 
                 var errorMessage = "Fel uppstod: \(recovery.error)\n\nÅterhämtningsstrategi:\n"
                 for (idx, step) in recovery.recoverySteps.enumerated() {
                     errorMessage += "\(idx + 1). \(step)\n"
                 }
 
-                if errorRecoveryManager.shouldRetry() {
+                if willRetry {
                     errorMessage += "\nFörsöker igen (försök \(recovery.retryCount)/3)..."
                 } else {
                     errorMessage += "\nMax försök nått. Kontrollera inställningarna."
@@ -749,20 +761,30 @@ struct CodeView: View {
                     feedback: .rejected
                 )
 
-                // Automatic retry med exponential backoff — använder Task @MainActor istället för DispatchQueue
-                if errorRecoveryManager.shouldRetry() {
+                // isStreaming = false MÅSTE sättas INNAN retry-Tasken startar, annars ser
+                // processNextQueuedPrompt() isStreaming == true och returnerar direkt.
+                // Vi sätter det här — retry-Tasken behöver alltså INTE sätta det.
+                isStreaming = false
+
+                if willRetry {
+                    // Automatic retry med exponential backoff.
+                    // isStreaming är redan false här, så processNextQueuedPrompt() kan köra
+                    // när sleep är slut. Vi sätter in prompten i kön EFTER sleep för att
+                    // undvika att en annan prompt snokar in sig och tar platsen.
                     let waitTime = errorRecoveryManager.backoffWaitTime()
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: UInt64(waitTime * 1_000_000_000))
                         self.queuedPrompts.insert(prompt, at: 0)
                         self.processNextQueuedPrompt()
                     }
+                } else {
+                    // Inga fler retries — återställ räknaren för nästa konversation.
+                    errorRecoveryManager.resetRetryCounter()
+                    processNextQueuedPrompt()
                 }
 
                 saveCurrentCodeThread(userPrompt: prompt)
             }
-            isStreaming = false
-            processNextQueuedPrompt()
         }
     }
 
@@ -775,16 +797,23 @@ struct CodeView: View {
     private func agentType(for mode: AgentMode, prompt: String) -> AgentType {
         switch mode {
         case .auto:
-            // Multi-layer intelligent routing: SmartRouter + AdaptivePersonality
+            // Multi-layer intelligent routing: SmartRouter (context-aware) + AdaptivePersonality (history-aware).
+            // SmartRouter evaluates current repo/build state and keyword patterns.
+            // AdaptivePersonality uses long-term agent performance metrics.
+            // High confidence when both agree; SmartRouter wins otherwise (more context-aware).
             let smartDecision = smartRouter.smartRoute(for: prompt)
             let adaptiveRecommendation = adaptivePersonality.selectOptimalAgent(for: prompt)
-
-            // If SmartRouter and Adaptive agree, high confidence. Otherwise use SmartRouter.
-            if smartDecision.agent == adaptiveRecommendation {
+            if smartDecision.confidence >= 0.85 {
+                // High-confidence SmartRouter decision — trust it unconditionally.
                 return smartDecision.agent
             }
-            // SmartRouter gets priority for context-aware decisions
-            return smartDecision.agent
+            if smartDecision.agent == adaptiveRecommendation {
+                // Both agree — high confidence composite signal.
+                return smartDecision.agent
+            }
+            // Low-confidence SmartRouter + disagreement: fall back to AdaptivePersonality
+            // which has more stable, history-derived signal.
+            return adaptiveRecommendation
         case .architect: return .architect
         case .coder: return .coder
         case .debug: return .debug
@@ -881,9 +910,12 @@ struct CodeView: View {
         }
 
         let branch = github.selectedBranch ?? repo.selectedBranch ?? repo.defaultBranch
+        // Sanera repo-namn och branch mot newline-injektion i system-prompten.
+        let safeRepoName = repo.fullName.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        let safeBranch = branch.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         var sections = [
-            "GitHub repo: \(repo.fullName)",
-            "Aktiv branch: \(branch)",
+            "GitHub repo: \(safeRepoName)",
+            "Aktiv branch: \(safeBranch)",
             "Vald agent: \(agent.displayName)",
             "Buildstatus: \(buildStatusSummary)"
         ]
@@ -1097,7 +1129,8 @@ struct CodeView: View {
             seen.insert(key)
             return true
         }
-        return merged.isEmpty ? nil : Array(merged.prefix(3))
+        // Allow up to 6 steps so API-generated thinking doesn't push out the initial steps.
+        return merged.isEmpty ? nil : Array(merged.prefix(6))
     }
 
     private func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
@@ -1110,8 +1143,10 @@ struct CodeView: View {
     private func refreshBuildStatus() {
         let now = Date()
         guard now.timeIntervalSince(lastBuildRefresh) > 5 else { return }
+        // Sätt lastBuildRefresh omedelbart (innan Task startar) för att undvika att parallella
+        // anrop (onAppear + onChange) båda passerar guard-kontrollen.
         lastBuildRefresh = now
-        Task {
+        Task { @MainActor in
             buildStatus = await github.getBuildStatus()
             githubError = nil
         }
@@ -1154,8 +1189,12 @@ struct CodeView: View {
             withAnimation { showBuildStatus = true }
             return
         }
+        // Guard mot dubbla build-triggers om knappen trycks snabbt två gånger.
+        guard !isBuildTriggering else { return }
+        isBuildTriggering = true
 
-        Task {
+        Task { @MainActor in
+            defer { isBuildTriggering = false }
             withAnimation { showBuildStatus = true }
             githubError = nil
             do {

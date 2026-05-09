@@ -23,6 +23,8 @@ struct ChatView: View {
     @State private var lastStreamScroll = Date.distantPast
     @State private var lastCompressedMessageCount: Int = 0
     @State private var latestUserMessageId: String = ""
+    @State private var isCompressing = false
+    @State private var thinkingLabelsSuperseded = false
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -43,6 +45,10 @@ struct ChatView: View {
                         if selectedMode == .code {
                             currentCodeThread = nil
                         } else {
+                            // Persist current chat thread before clearing, so it's not lost
+                            if !messages.isEmpty && currentThread != nil && !storageService.settings.incognitoMode {
+                                persistCurrentChatThread(userInput: "")
+                            }
                             currentThread = nil
                             messages = []
                         }
@@ -328,6 +334,7 @@ struct ChatView: View {
     // MARK: - Send
 
     private func sendMessage() {
+        guard !isGenerating else { return }
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty || !pendingAttachments.isEmpty else { return }
 
         let outgoingAttachments = pendingAttachments
@@ -338,6 +345,7 @@ struct ChatView: View {
         inputText = ""
         pendingAttachments = []
         isGenerating = true
+        thinkingLabelsSuperseded = false
         hideKeyboard()
 
         let model = selectedModel
@@ -386,10 +394,12 @@ struct ChatView: View {
 
             let (realLabels, enhancedPrompt) = await (realLabelsTask, enhancedPromptTask)
 
-            // Update thoughts display with AI-generated labels if still waiting for model
+            // Update thoughts display with AI-generated labels if still waiting for model.
+            // Set thinkingLabelsSuperseded so the quick-label animation loop knows to stop.
             await MainActor.run {
                 let msg = self.messages.first(where: { $0.id == assistantMessageId })
                 if msg?.content.isEmpty == true && msg?.isStreaming == true {
+                    self.thinkingLabelsSuperseded = true
                     self.updateAssistantMessage(id: assistantMessageId) { m in
                         m.thinkingSteps = self.chatThinkingSteps(realLabels, activeIndex: 2)
                     }
@@ -535,6 +545,8 @@ struct ChatView: View {
     private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
         let visibleLabels = Array(labels.prefix(3))
         for index in visibleLabels.indices {
+            // Stop if real AI-generated labels have already superseded these quick labels
+            guard !thinkingLabelsSuperseded else { return }
             guard let message = messages.first(where: { $0.id == assistantMessageId }),
                   message.isStreaming && message.content.isEmpty else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
@@ -560,6 +572,8 @@ struct ChatView: View {
     private func maybeCompressConversation() async {
         let count = await MainActor.run { messages.count }
         guard count > 0 && count % 6 == 0 else { return }
+        let alreadyCompressing = await MainActor.run { isCompressing }
+        guard !alreadyCompressing else { return }
         await compressConversation()
     }
 
@@ -567,11 +581,15 @@ struct ChatView: View {
         let count = await MainActor.run { messages.count }
         let lastCompressed = await MainActor.run { lastCompressedMessageCount }
         guard count >= 3 && lastCompressed < count else { return }
+        let alreadyCompressing = await MainActor.run { isCompressing }
+        guard !alreadyCompressing else { return }
         await compressConversation()
     }
 
     private func compressConversation() async {
         guard OpenRouterService.shared.isConfigured else { return }
+        await MainActor.run { isCompressing = true }
+        defer { Task { await MainActor.run { self.isCompressing = false } } }
 
         let conversationText = await MainActor.run {
             messages.suffix(10)
@@ -656,12 +674,13 @@ struct ChatView: View {
             currentThread = thread
             storageService.addThread(thread)
         } else {
-            currentThread?.messages = messages
-            currentThread?.preview = messages.last(where: { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? userInput
-            currentThread?.timestamp = Date()
-            if let currentThread {
-                storageService.updateThread(currentThread)
-            }
+            // Optional chaining on a struct value type does NOT write through — must unwrap first
+            guard var thread = currentThread else { return }
+            thread.messages = messages
+            thread.preview = messages.last(where: { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? userInput
+            thread.timestamp = Date()
+            currentThread = thread
+            storageService.updateThread(thread)
         }
     }
 
@@ -731,8 +750,9 @@ struct ChatView: View {
             .filter { $0.role == .user || $0.role == .assistant }
             .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-        if history.last?.role == .user,
-           history.last?.content.trimmingCharacters(in: .whitespacesAndNewlines) == userInput.trimmingCharacters(in: .whitespacesAndNewlines) {
+        // Always remove the last user message from history — it is passed separately as userInput.
+        // The content comparison is unreliable when prompt enhancement changes the text.
+        if history.last?.role == .user {
             history.removeLast()
         }
 
