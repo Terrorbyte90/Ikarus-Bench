@@ -5,7 +5,7 @@ class GitHubService: ObservableObject {
     static let shared = GitHubService()
     
     private let baseURL = "https://api.github.com"
-    private static let iso8601: ISO8601DateFormatter = ISO8601DateFormatter()
+    static let iso8601: ISO8601DateFormatter = ISO8601DateFormatter()
     private var token: String {
         KeychainService.shared.get("IKARUS_GITHUB_TOKEN") ?? ""
     }
@@ -225,6 +225,27 @@ class GitHubService: ObservableObject {
         return target
     }
     
+    func createBranch(named newName: String, from sourceBranch: String) async throws {
+        guard let repo = currentRepo else { throw GitHubServiceError.noRepoSelected }
+        let cleanName = newName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "-")
+        guard !cleanName.isEmpty else { throw GitHubServiceError.invalidRepoName }
+
+        // Resolve the HEAD SHA of the source branch
+        let refData = try await githubData(for: apiURL("repos", repo.fullName, "git", "refs", "heads", sourceBranch))
+        let sha = try JSONDecoder().decode(GitRefResponse.self, from: refData).object.sha
+
+        // Create the new branch ref
+        let url = apiURL("repos", repo.fullName, "git", "refs")
+        var request = githubRequest(url: url, method: "POST")
+        request.httpBody = try JSONEncoder().encode(CreateRefRequest(ref: "refs/heads/\(cleanName)", sha: sha))
+        _ = try await githubData(for: request)
+
+        // Switch active branch to the newly created one
+        selectRepo(repo, branch: cleanName)
+    }
+
     func commitAndPush(message: String, files: [String], repoRootPath: String? = nil) async throws {
         guard let repo = currentRepo else { throw GitHubServiceError.noRepoSelected }
         for path in files {
@@ -652,6 +673,16 @@ private struct GitHubCommitResponse: Codable {
         let name: String
         let date: String
     }
+}
+
+private struct GitRefResponse: Decodable {
+    struct Object: Decodable { let sha: String }
+    let object: Object
+}
+
+private struct CreateRefRequest: Encodable {
+    let ref: String
+    let sha: String
 }
 
 struct UpdateFileRequest: Codable {

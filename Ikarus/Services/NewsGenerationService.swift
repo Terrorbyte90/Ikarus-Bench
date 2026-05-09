@@ -61,6 +61,20 @@ class NewsGenerationService: ObservableObject {
         }
     }
     
+    /// Builds a Tavily search query string for the given news category.
+    private static func tavilyQuery(category: String) -> String {
+        switch category.lowercased() {
+        case "tech & science":  return "latest technology science news"
+        case "business":        return "latest business finance economy news"
+        case "sports":          return "latest sports news results"
+        case "entertainment":   return "latest entertainment celebrity news"
+        case "arts & culture":  return "latest arts culture news"
+        case "lifestyle":       return "latest lifestyle health wellness news"
+        case "toppnyheter":     return "top breaking news today"
+        default:                return "latest news \(category)"
+        }
+    }
+
     /// Returns the appropriate `days` window for a given news category.
     private static func tavilyDays(for category: String) -> Int {
         switch category.lowercased() {
@@ -111,19 +125,19 @@ class NewsGenerationService: ObservableObject {
             let generatedArticles: [NewsArticle?] = await withTaskGroup(of: (Int, NewsArticle?).self) { group in
                 for (index, result) in topResults.enumerated() {
                     group.addTask {
-                        let prompt = self.articlePrompt(for: result, category: category)
+                        let prompt = await self.articlePrompt(for: result, category: category)
                         let generated = await self.generateArticleText(prompt: prompt, modelId: modelId)
-                        let parsed = self.parseGeneratedArticle(generated, fallbackTitle: result.title, fallbackIngress: result.content)
-                        let fallback = self.fallbackArticle(for: result, category: category)
-                        let finalTitle = self.cleanedTitle(parsed.title.isEmpty ? fallback.title : parsed.title)
-                        let finalIngress = self.compactIngress(parsed.ingress.isEmpty ? fallback.ingress : parsed.ingress)
-                        let finalContent = self.normalizedArticleContent(parsed.content.isEmpty ? fallback.content : parsed.content, fallback: fallback.content)
+                        let parsed = await self.parseGeneratedArticle(generated, fallbackTitle: result.title, fallbackIngress: result.content)
+                        let fallback = await self.fallbackArticle(for: result, category: category)
+                        let finalTitle = await self.cleanedTitle(parsed.title.isEmpty ? fallback.title : parsed.title)
+                        let finalIngress = await self.compactIngress(parsed.ingress.isEmpty ? fallback.ingress : parsed.ingress)
+                        let finalContent = await self.normalizedArticleContent(parsed.content.isEmpty ? fallback.content : parsed.content, fallback: fallback.content)
                         let article = NewsArticle(
                             title: finalTitle,
                             ingress: finalIngress,
                             content: finalContent,
-                            imageUrl: self.bestImageURL(for: result, responseImages: tavilyResponse.images, index: index),
-                            timestamp: self.date(from: result.publishedDate) ?? Date(),
+                            imageUrl: await self.bestImageURL(for: result, responseImages: tavilyResponse.images, index: index),
+                            timestamp: await self.date(from: result.publishedDate) ?? Date(),
                             category: category,
                             sources: [NewsArticle.NewsSource(name: result.title, url: result.url)]
                         )

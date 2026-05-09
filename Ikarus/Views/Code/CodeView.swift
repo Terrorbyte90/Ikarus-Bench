@@ -60,6 +60,10 @@ struct CodeView: View {
     @State private var lastBuildRefresh: Date = .distantPast
     @State private var isBuildTriggering: Bool = false
     @State private var showClearConfirmation: Bool = false
+    @State private var showCloneBranchAlert: Bool = false
+    @State private var cloneBranchName: String = ""
+    @State private var isCloneBranchRunning: Bool = false
+    @State private var cloneStatusMessage: String?
     @FocusState private var inputFocused: Bool
     @State private var suggestedTemplates: [PromptTemplate] = []
 
@@ -100,6 +104,20 @@ struct CodeView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    // Branch-klon-status
+                    if let msg = cloneStatusMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                            Text(msg)
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundColor(CodeTokens.successGreen)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
@@ -239,6 +257,15 @@ struct CodeView: View {
         } message: {
             Text("Alla meddelanden i denna konversation tas bort. Detta kan inte ångras.")
         }
+        .alert("Klona branch", isPresented: $showCloneBranchAlert) {
+            TextField("ny-branch-namn", text: $cloneBranchName)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Skapa") { performCloneBranch() }
+            Button("Avbryt", role: .cancel) { cloneBranchName = "" }
+        } message: {
+            Text("Nytt namn för klon av \"\(github.selectedBranch ?? github.currentRepo?.defaultBranch ?? "main")\"")
+        }
         .onAppear {
             selectedModel = AIModel.model(by: storage.settings.codeModelId) ?? AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
 
@@ -366,6 +393,33 @@ struct CodeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(github.currentRepo == nil ? "Koppla GitHub-repo" : "GitHub: \(repoLabel). Tryck för att ändra")
+
+            Button {
+                guard github.currentRepo != nil else {
+                    githubError = "Välj ett repo innan du klonar en branch."
+                    withAnimation { showBuildStatus = true }
+                    return
+                }
+                cloneBranchName = ""
+                showCloneBranchAlert = true
+            } label: {
+                ZStack {
+                    Image(systemName: "arrow.branch")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(github.currentRepo == nil ? textFaint : teal)
+                    if isCloneBranchRunning {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: teal))
+                            .scaleEffect(0.6)
+                    }
+                }
+                .frame(width: 32, height: 32)
+                .background(Color.white)
+                .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(github.currentRepo == nil || isCloneBranchRunning)
+            .accessibilityLabel("Klona aktiv branch till ny branch")
 
             Button {
                 showConversationInsights.toggle()
@@ -496,7 +550,12 @@ struct CodeView: View {
                 }
             )
             // Unified scroll handling: both count and streaming-content changes trigger scroll
-            .onChange(of: (messages.count, messages.last?.content.count ?? 0)) { _, _ in
+            .onChange(of: messages.count) { _, _ in
+                withAnimation(.linear(duration: 0.12)) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: messages.last?.content.count ?? 0) { _, _ in
                 withAnimation(.linear(duration: 0.12)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
@@ -670,6 +729,34 @@ struct CodeView: View {
         currentThread = nil
         inputText = ""
         dismissKeyboard()
+    }
+
+    private func performCloneBranch() {
+        let name = cloneBranchName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "-")
+        guard !name.isEmpty, let repo = github.currentRepo else { return }
+        let source = github.selectedBranch ?? repo.defaultBranch
+        isCloneBranchRunning = true
+        cloneBranchName = ""
+
+        Task { @MainActor in
+            defer { isCloneBranchRunning = false }
+            do {
+                try await github.createBranch(named: name, from: source)
+                contextCache.removeAll()
+                withAnimation {
+                    cloneStatusMessage = "Branch \"\(name)\" skapad och aktiv"
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    withAnimation { cloneStatusMessage = nil }
+                }
+            } catch {
+                githubError = "Kunde inte skapa branch: \(error.localizedDescription)"
+                withAnimation { showBuildStatus = true }
+            }
+        }
     }
 
     // MARK: - Gesture Controls: Swipe to switch agents
@@ -1012,10 +1099,11 @@ struct CodeView: View {
         let maxChars = 24_000 // ~6000 tokens at 4 chars/token
 
         // Build from end backwards, respecting history window size and token cap
-        for msg in history
+        let eligibleMessages = history
             .filter { $0.role == .user || $0.role == .assistant }
             .suffix(CodeTokens.historyWindowSize)
-            .reversed() {
+            .reversed()
+        for msg in eligibleMessages {
             let msgChars = msg.content.count
             if totalChars + msgChars <= maxChars {
                 result.insert(OpenRouterMessage(role: msg.role.rawValue, content: msg.content), at: 0)
