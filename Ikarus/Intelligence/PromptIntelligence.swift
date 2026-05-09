@@ -163,13 +163,33 @@ final class PromptIntelligence: ObservableObject {
 
     // MARK: - Memory Extraction
     /// Extraherar minnesvärdiga fakta från en konversation.
-    /// Currently disabled - uses local model which is lazy-loaded.
-    /// Can be re-enabled with API-based model in the future.
     func extractMemories(
         from messages: [String],
         using openRouterService: OpenRouterService
     ) async -> [MemoryCandidate] {
-        return []  // Disabled until local models are explicitly loaded
+        guard !messages.isEmpty, await openRouterService.isConfigured else { return [] }
+
+        let conversation = messages.joined(separator: "\n")
+        let systemPrompt = SystemPrompts.memoryExtractor
+
+        let payload = [
+            OpenRouterMessage(role: "system", content: systemPrompt),
+            OpenRouterMessage(role: "user", content: conversation)
+        ]
+
+        do {
+            // Use fast API model instead of local model for reliable extraction
+            let response = try await openRouterService.chatCompletion(
+                messages: payload,
+                model: "openai/gpt-oss-120b",
+                temperature: 0.3,
+                maxTokens: 800
+            )
+            let jsonString = response.choices.first?.message.content ?? ""
+            return parseMemoryCandidates(from: jsonString)
+        } catch {
+            return []
+        }
     }
 
     // MARK: - Private helpers
