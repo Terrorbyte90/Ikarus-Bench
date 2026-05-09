@@ -35,6 +35,13 @@ class GitHubService: ObservableObject {
         !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    func deselectRepo() {
+        currentRepo = nil
+        selectedBranch = nil
+        UserDefaults.standard.removeObject(forKey: selectedRepoKey)
+        UserDefaults.standard.removeObject(forKey: selectedBranchKey)
+    }
+
     func selectRepo(_ repo: GitHubRepo, branch: String? = nil) {
         var updated = repo
         updated.selectedBranch = branch ?? repo.selectedBranch ?? repo.defaultBranch
@@ -94,13 +101,16 @@ class GitHubService: ObservableObject {
             return [repo.asRepo]
         }
 
-        var components = URLComponents(string: "\(baseURL)/search/repositories")!
+        var components = URLComponents(string: "\(baseURL)/search/repositories") ?? URLComponents()
         components.queryItems = [
             URLQueryItem(name: "q", value: "\(trimmed) in:name"),
             URLQueryItem(name: "per_page", value: "20")
         ]
         do {
-            let data = try await githubData(for: components.url!)
+            guard let searchURL = components.url else {
+                throw GitHubServiceError.requestFailed(-1, "Kunde inte bygga sök-URL")
+            }
+            let data = try await githubData(for: searchURL)
             let response = try JSONDecoder().decode(GitHubSearchResponse.self, from: data)
             return response.items.map(\.asRepo)
         } catch {
@@ -147,18 +157,28 @@ class GitHubService: ObservableObject {
             description: "Klonad från \(source.fullName)#\(sourceBranch) via Ikarus"
         )
         let files = try await listRepoFiles(ownerRepo: source.fullName, branch: sourceBranch)
-        let copyable = files
-            .filter { GitHubService.isLikelyTextFile($0) }
-            .prefix(80)
+        let copyable = Array(
+            files
+                .filter { GitHubService.isLikelyTextFile($0) }
+                .prefix(20)  // Batch limit: max 20 files to avoid long-running hangs
+        )
         for path in copyable {
-            guard let content = try? await getRepoFileContent(ownerRepo: source.fullName, path: path, branch: sourceBranch) else { continue }
-            try await createOrUpdateFile(
-                ownerRepo: target.fullName,
-                path: path,
-                content: content,
-                message: "Clone \(path) from \(source.fullName)",
-                branch: target.defaultBranch
-            )
+            // Per-file timeout of 10 seconds; skip file on any error rather than crashing
+            do {
+                let content = try await withFileTimeout(seconds: 10) {
+                    try await self.getRepoFileContent(ownerRepo: source.fullName, path: path, branch: sourceBranch)
+                }
+                try await self.createOrUpdateFile(
+                    ownerRepo: target.fullName,
+                    path: path,
+                    content: content,
+                    message: "Clone \(path) from \(source.fullName)",
+                    branch: target.defaultBranch
+                )
+            } catch {
+                // Skip this file and continue with the rest
+                continue
+            }
         }
         selectRepo(target, branch: target.defaultBranch)
         return target
@@ -346,14 +366,21 @@ class GitHubService: ObservableObject {
     }
 
     private func apiURL(_ parts: [String], queryItems: [URLQueryItem] = []) -> URL {
-        var components = URLComponents(string: baseURL)!
+        // baseURL is a hardcoded constant so URLComponents(string:) will never return nil here.
+        var components = URLComponents(string: baseURL) ?? URLComponents()
         let path = parts
             .flatMap { $0.split(separator: "/", omittingEmptySubsequences: true).map(String.init) }
             .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }
             .joined(separator: "/")
         components.percentEncodedPath = "/" + path
         components.queryItems = queryItems.isEmpty ? nil : queryItems
-        return components.url!
+        // Fallback: if percent-encoding a complex path causes components.url to be nil,
+        // construct the URL directly from the base + path string.
+        if let url = components.url {
+            return url
+        }
+        let rawString = baseURL + "/" + path
+        return URL(string: rawString) ?? URL(string: baseURL)!
     }
 
     private func restoreSelection() {
@@ -391,6 +418,27 @@ class GitHubService: ObservableObject {
     func stopMonitoringBuildStatus() {
         buildStatusMonitorTimer?.invalidate()
         buildStatusMonitorTimer = nil
+    }
+
+    /// Runs `operation` with a per-file timeout. Returns the value or throws on timeout/error.
+    private func withFileTimeout<T: Sendable>(seconds: Double, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        let timeoutNanoseconds = UInt64(seconds * 1_000_000_000)
+        return try await withThrowingTaskGroup(of: T?.self) { group in
+            _ = group.addTaskUnlessCancelled { try await operation() }
+            _ = group.addTaskUnlessCancelled {
+                try await Task.sleep(nanoseconds: timeoutNanoseconds)
+                return nil
+            }
+            defer { group.cancelAll() }
+            while let result = try await group.next() {
+                if let value = result {
+                    return value
+                } else {
+                    throw GitHubServiceError.requestFailed(-1, "Fil-timeout: operationen tog för lång tid")
+                }
+            }
+            throw GitHubServiceError.requestFailed(-1, "Fil-timeout")
+        }
     }
 
     private func updateBuildStatusIfNeeded() async {
@@ -555,6 +603,10 @@ struct WorkflowDispatchRequest: Codable {
 
 struct WorkflowRunsResponse: Codable {
     let workflowRuns: [WorkflowRun]
+
+    enum CodingKeys: String, CodingKey {
+        case workflowRuns = "workflow_runs"
+    }
 }
 
 struct WorkflowRun: Codable {
@@ -562,6 +614,13 @@ struct WorkflowRun: Codable {
     let conclusion: String?
     let createdAt: String
     let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case conclusion
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
 
     var createdAtDate: Date? { ISO8601DateFormatter().date(from: createdAt) }
     var updatedAtDate: Date? { ISO8601DateFormatter().date(from: updatedAt) }

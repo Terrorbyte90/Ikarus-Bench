@@ -3,25 +3,28 @@ import SwiftUI
 // MARK: - CodeView
 /// Ikarus Code — AI-assisterad kodutveckling med agent-routing och GitHub-integration.
 struct CodeView: View {
-    @StateObject private var storage   = StorageService.shared
-    @StateObject private var openRouter = OpenRouterService.shared
-    @StateObject private var costTracker = CostTrackerService.shared
-    @StateObject private var github = GitHubService.shared
-    @StateObject private var agentRouter = AgentRouter.shared
-    @StateObject private var smartRouter = SmartAgentRouter.shared
-    @StateObject private var contextManager = CodeContextManager.shared
-    @StateObject private var conversationMemory = ConversationMemory.shared
-    @StateObject private var dependencyAnalyzer = CodeDependencyAnalyzer.shared
-    @StateObject private var qualityGate = CodeQualityGate.shared
-    @StateObject private var predictiveSuggestions = PredictiveSuggestions.shared
-    @StateObject private var conversationIntelligence = ConversationIntelligence.shared
-    @StateObject private var riskPredictionEngine = RiskPredictionEngine.shared
-    @StateObject private var architectureIntelligence = ArchitectureIntelligence.shared
-    @StateObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
-    @StateObject private var thinkingStepsGenerator = ThinkingStepsGenerator.shared
-    @StateObject private var promptTemplateService = PromptTemplateService.shared
-    @StateObject private var errorRecoveryManager = ErrorRecoveryManager.shared
-    @StateObject private var conversationExporter = ConversationExporter.shared
+    // Shared singletons must use @ObservedObject, not @StateObject.
+    // @StateObject is for objects owned by the view; .shared singletons are owned externally.
+    // Using @StateObject with .shared can cause crashes when SwiftUI re-evaluates the view.
+    @ObservedObject private var storage   = StorageService.shared
+    @ObservedObject private var openRouter = OpenRouterService.shared
+    @ObservedObject private var costTracker = CostTrackerService.shared
+    @ObservedObject private var github = GitHubService.shared
+    @ObservedObject private var agentRouter = AgentRouter.shared
+    @ObservedObject private var smartRouter = SmartAgentRouter.shared
+    @ObservedObject private var contextManager = CodeContextManager.shared
+    @ObservedObject private var conversationMemory = ConversationMemory.shared
+    @ObservedObject private var dependencyAnalyzer = CodeDependencyAnalyzer.shared
+    @ObservedObject private var qualityGate = CodeQualityGate.shared
+    @ObservedObject private var predictiveSuggestions = PredictiveSuggestions.shared
+    @ObservedObject private var conversationIntelligence = ConversationIntelligence.shared
+    @ObservedObject private var riskPredictionEngine = RiskPredictionEngine.shared
+    @ObservedObject private var architectureIntelligence = ArchitectureIntelligence.shared
+    @ObservedObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
+    @ObservedObject private var thinkingStepsGenerator = ThinkingStepsGenerator.shared
+    @ObservedObject private var promptTemplateService = PromptTemplateService.shared
+    @ObservedObject private var errorRecoveryManager = ErrorRecoveryManager.shared
+    @ObservedObject private var conversationExporter = ConversationExporter.shared
 
     @State private var selectedAgent: AgentMode = .auto
     @State private var showConversationInsights = false
