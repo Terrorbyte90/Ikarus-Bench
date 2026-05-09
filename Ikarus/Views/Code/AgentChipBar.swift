@@ -68,6 +68,10 @@ private struct AgentChip: View {
             )
         }
         .buttonStyle(.plain)
+        // Accessibility: tydlig label för screen readers (bug #24)
+        .accessibilityLabel("\(agent.rawValue)-agent\(isSelected ? ", vald" : "")")
+        .accessibilityHint(isSelected ? "Aktiv agent" : "Tryck för att välja \(agent.rawValue)-agenten")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .scaleEffect(isPressed ? 0.93 : (isSelected ? 1.03 : 1.0))
         .animation(.spring(response: 0.25, dampingFraction: 0.68), value: isSelected)
         .animation(.spring(response: 0.2, dampingFraction: 0.65), value: isPressed)

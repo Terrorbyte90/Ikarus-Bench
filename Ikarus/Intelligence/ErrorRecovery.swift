@@ -17,7 +17,8 @@ final class ErrorRecoveryManager: ObservableObject {
     @Published var lastError: String?
     @Published var recoveryInProgress = false
     var retryAttempts = 0
-    private let maxRetries = 3
+    // Bug #15: Utökat från 3 till 5 retries med längre backoff-window
+    private let maxRetries = 5
 
     private init() {}
 
@@ -97,10 +98,11 @@ final class ErrorRecoveryManager: ObservableObject {
     }
 
     // MARK: - Calculate backoff wait time
+    // Bug #15: Cap höjd till 60 sekunder för längre retry-window vid långvariga avbrott
     func backoffWaitTime() -> TimeInterval {
         let baseDelay = 1.0
         let multiplier = pow(2.0, Double(retryAttempts))
-        return min(baseDelay * multiplier, 30.0) // Cap at 30 seconds
+        return min(baseDelay * multiplier, 60.0) // Cap at 60 seconds
     }
 
     // MARK: - Reset retry counter

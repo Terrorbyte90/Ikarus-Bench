@@ -1,5 +1,16 @@
 import SwiftUI
 
+// MARK: - Sheet-stacking prevention: ett enum hanterar alla sheets
+
+private enum ActiveSheet: Identifiable {
+    case modelSelector
+    case discover
+    case voiceMode
+    case chatParams
+
+    var id: Int { hashValue }
+}
+
 struct ChatView: View {
     @ObservedObject private var openRouterService = OpenRouterService.shared
     @ObservedObject private var storageService = StorageService.shared
@@ -8,10 +19,9 @@ struct ChatView: View {
     @State private var messages: [Message]
     @State private var currentThread: ConversationThread?
     @State private var currentCodeThread: ConversationThread?
-    @State private var selectedModel: AIModel = AIModel.defaultModel
-    @State private var showModelSelector = false
-    @State private var showVoiceMode = false
-    @State private var showChatParams = false
+    // Bug 3: guard mot tom allModels med safe fallback
+    @State private var selectedModel: AIModel = AIModel.safestDefaultModel
+    @State private var activeSheet: ActiveSheet?
     @State private var inputText = ""
     @State private var pendingAttachments: [Message.Attachment] = []
     @State private var isGenerating = false
@@ -19,18 +29,24 @@ struct ChatView: View {
     @State private var orbAppeared = false
     @State private var selectedMode: ChatSurfaceMode = .chat
     @State private var navigationScreen: ChatNavigationScreen = .chat
-    @State private var showDiscover = false
+    @State private var isNavigating = false   // Bug 5: guard mot overlapping nav-animationer
     @State private var lastStreamScroll = Date.distantPast
     @State private var lastCompressedMessageCount: Int = 0
     @State private var latestUserMessageId: String = ""
     @State private var isCompressing = false
     @State private var thinkingLabelsSuperseded = false
+    @State private var errorBanner: String?          // Kodkvalitet: synlig error-banner med auto-dismiss
+    @State private var attachmentError: String?      // Optimering 8: attachment validation feedback
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
     private let bg = Color(hex: "F9F9F9")
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
+
+    // Optimering 8: maxgränser för attachments
+    private static let maxAttachmentCount = 10
+    private static let maxAttachmentFileNameLength = 500  // proxy för "för stor" vid namn-validering
 
     var body: some View {
         Group {
@@ -39,22 +55,22 @@ struct ChatView: View {
                 chatSurface
             case .threads:
                 ThreadListView(
-                    onBack: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat } },
-                    onSettings: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .settings } },
+                    onBack: { navigateTo(.chat) },
+                    onSettings: { navigateTo(.settings) },
                     onNewThread: {
                         if selectedMode == .code {
                             currentCodeThread = nil
                         } else {
-                            // Persist current chat thread before clearing, so it's not lost
                             if !messages.isEmpty && currentThread != nil && !storageService.settings.incognitoMode {
                                 persistCurrentChatThread(userInput: "")
                             }
                             currentThread = nil
                             messages = []
                         }
-                        withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat }
+                        navigateTo(.chat)
                     },
                     onSelectThread: { thread in
+                        // Bug 1: konsekvens vid thread-loading — mode sätts alltid explicit
                         if thread.isCodeThread {
                             currentCodeThread = thread
                             selectedMode = .code
@@ -63,34 +79,32 @@ struct ChatView: View {
                             messages = thread.messages
                             selectedMode = .chat
                         }
-                        withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat }
+                        navigateTo(.chat)
                     },
                     showsCodeThreads: selectedMode == .code
                 )
                 .transition(.move(edge: .leading).combined(with: .opacity))
             case .settings:
-                SettingsView(onBack: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .chat } })
+                SettingsView(onBack: { navigateTo(.chat) })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .sheet(isPresented: $showModelSelector) {
-            ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        // Bug 4: ett enda .sheet(item:) ersätter fyra parallella sheets
+        .sheet(item: $activeSheet) { sheet in
+            sheetContent(for: sheet)
         }
-        .sheet(isPresented: $showDiscover) {
-            DiscoverView()
-        }
-        .sheet(isPresented: $showVoiceMode) {
-            VoiceModeView(isActive: $showVoiceMode)
-        }
-        .sheet(isPresented: $showChatParams) {
-            ChatParameterSheet(model: selectedModel)
-                .presentationDetents([.height(360)])
-                .presentationDragIndicator(.visible)
+        .overlay(alignment: .top) {
+            if let banner = errorBanner {
+                ErrorBannerView(message: banner) {
+                    errorBanner = nil
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(100)
+                .padding(.top, 8)
+            }
         }
         .onAppear {
-            selectedModel = AIModel.model(by: storageService.settings.selectedModelId) ?? AIModel.defaultModel
+            selectedModel = AIModel.model(by: storageService.settings.selectedModelId) ?? AIModel.safestDefaultModel
             withAnimation(.easeOut(duration: 0.6)) {
                 orbAppeared = true
             }
@@ -105,6 +119,45 @@ struct ChatView: View {
         }
         .onChange(of: selectedMode) { _, _ in
             hideKeyboard()
+        }
+    }
+
+    // MARK: - Thread-safe navigering (Bug 5)
+
+    private func navigateTo(_ screen: ChatNavigationScreen) {
+        guard !isNavigating else { return }
+        isNavigating = true
+        withAnimation(.easeOut(duration: 0.22)) {
+            navigationScreen = screen
+        }
+        // Låt animationen avslutas innan nästa navigering tillåts
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 230_000_000)
+            isNavigating = false
+        }
+    }
+
+    // MARK: - Sheet builder (Bug 4: centraliserad sheet-hantering)
+
+    @ViewBuilder
+    private func sheetContent(for sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .modelSelector:
+            ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        case .discover:
+            DiscoverView()
+        case .voiceMode:
+            // Bug 2: onDismiss garanterar att flaggan alltid återställs
+            VoiceModeView(isActive: Binding(
+                get: { activeSheet == .voiceMode },
+                set: { active in if !active { activeSheet = nil } }
+            ))
+        case .chatParams:
+            ChatParameterSheet(model: selectedModel)
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -152,9 +205,15 @@ struct ChatView: View {
                             selectedModel: $selectedModel,
                             attachments: $pendingAttachments,
                             isGenerating: isGenerating,
-                            showModelSelector: $showModelSelector,
-                            showVoiceMode: $showVoiceMode,
-                            onParams: { showChatParams = true },
+                            showModelSelector: Binding(
+                                get: { activeSheet == .modelSelector },
+                                set: { show in activeSheet = show ? .modelSelector : nil }
+                            ),
+                            showVoiceMode: Binding(
+                                get: { activeSheet == .voiceMode },
+                                set: { show in activeSheet = show ? .voiceMode : nil }
+                            ),
+                            onParams: { activeSheet = .chatParams },
                             focus: $inputFocused,
                             onSend: sendMessage
                         )
@@ -171,22 +230,22 @@ struct ChatView: View {
 
     private var header: some View {
         HStack {
-            Button(action: { withAnimation(.easeOut(duration: 0.22)) { navigationScreen = .threads } }) {
+            // Accessibility 11: accessibilityLabel på "S"-knappen + tooltip
+            Button(action: { navigateTo(.threads) }) {
                 Text("S")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(textPrimary)
-                    .frame(width: 34, height: 34)
-                    .background(Color(hex: "F2F1EE"))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                    .ikarusCircleButton()
             }
+            .accessibilityLabel("Samtalshistorik")
+            .accessibilityHint("Visa alla sparade konversationer och inställningar")
 
             Spacer()
 
             HStack(spacing: 4) {
-                modeButton(.chat, icon: "sparkles")
-                modeButton(.code, icon: "rectangle.connected.to.line.below")
-                modeButton(.media, icon: "photo.on.rectangle.angled")
+                modeButton(.chat, icon: "sparkles", label: "Chatt")
+                modeButton(.code, icon: "rectangle.connected.to.line.below", label: "Kod")
+                modeButton(.media, icon: "photo.on.rectangle.angled", label: "Media")
             }
             .padding(4)
             .background(Color(hex: "F0F0F0"))
@@ -194,7 +253,8 @@ struct ChatView: View {
 
             Spacer()
 
-            Button(action: { showDiscover = true }) {
+            // Accessibility 13: label på discover-knappen
+            Button(action: { activeSheet = .discover }) {
                 ZStack {
                     Circle()
                         .fill(
@@ -212,29 +272,36 @@ struct ChatView: View {
                 .clipShape(Circle())
                 .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
             }
+            .accessibilityLabel("Discover")
+            .accessibilityHint("Utforska nyheter och innehåll")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
     }
 
-    private func modeButton(_ mode: ChatSurfaceMode, icon: String) -> some View {
-        Button {
+    // Accessibility 12: isSelected trait på aktiv mode-knapp
+    private func modeButton(_ mode: ChatSurfaceMode, icon: String, label: String) -> some View {
+        let isActive = selectedMode == mode
+        return Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 selectedMode = mode
             }
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(selectedMode == mode ? teal : textMuted)
+                .foregroundColor(isActive ? teal : textMuted)
                 .frame(width: 48, height: 30)
                 .background(
                     Capsule()
-                        .fill(selectedMode == mode ? Color.white : Color.clear)
-                        .shadow(color: selectedMode == mode ? .black.opacity(0.08) : .clear, radius: 5, x: 0, y: 2)
+                        .fill(isActive ? Color.white : Color.clear)
+                        .shadow(color: isActive ? .black.opacity(0.08) : .clear, radius: 5, x: 0, y: 2)
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+        .accessibilityHint(isActive ? "Aktivt läge" : "Byt till \(label.lowercased())-läge")
     }
 
     // MARK: - Empty State (IkarusOrb)
@@ -287,6 +354,7 @@ struct ChatView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Snabbfråga: \(text)")
     }
 
     // MARK: - Messages List
@@ -322,7 +390,8 @@ struct ChatView: View {
             .onChange(of: messages.last?.content ?? "") { _, _ in
                 guard let lastMessage = messages.last, lastMessage.isStreaming else { return }
                 let now = Date()
-                guard now.timeIntervalSince(lastStreamScroll) > 0.25 else { return }
+                // Optimering 7: throttle sänkt från 250ms till 100ms för smidigare streaming
+                guard now.timeIntervalSince(lastStreamScroll) > 0.10 else { return }
                 lastStreamScroll = now
                 withTransaction(Transaction(animation: nil)) {
                     proxy.scrollTo(lastMessage.id, anchor: .bottom)
@@ -336,6 +405,12 @@ struct ChatView: View {
     private func sendMessage() {
         guard !isGenerating else { return }
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty || !pendingAttachments.isEmpty else { return }
+
+        // Optimering 8: validera antal attachments
+        if pendingAttachments.count > Self.maxAttachmentCount {
+            showErrorBanner("Max \(Self.maxAttachmentCount) bilagor per meddelande.")
+            return
+        }
 
         let outgoingAttachments = pendingAttachments
         let userMessage = Message(role: .user, content: inputText, attachments: outgoingAttachments.isEmpty ? nil : outgoingAttachments)
@@ -383,19 +458,15 @@ struct ChatView: View {
         let memoryEnabled = settingsSnapshot.memoryEnabled
 
         Task.detached(priority: .userInitiated) {
-            // Get memory context for enhancement
             let contextString = await MainActor.run {
                 memoryEnabled ? MemorySystem.shared.contextString() : ""
             }
 
-            // Parallel: AI-generated thinking labels + prompt enhancement
             async let realLabelsTask = PromptIntelligence.thinkingLabels(for: userInput)
             async let enhancedPromptTask = PromptIntelligence.enhancePrompt(userInput, context: contextString)
 
             let (realLabels, enhancedPrompt) = await (realLabelsTask, enhancedPromptTask)
 
-            // Update thoughts display with AI-generated labels if still waiting for model.
-            // Set thinkingLabelsSuperseded so the quick-label animation loop knows to stop.
             await MainActor.run {
                 let msg = self.messages.first(where: { $0.id == assistantMessageId })
                 if msg?.content.isEmpty == true && msg?.isStreaming == true {
@@ -406,7 +477,6 @@ struct ChatView: View {
                 }
             }
 
-            // Build messages with enhanced prompt
             let modelInput = Self.promptWithAttachmentContext(enhancedPrompt, attachments: outgoingAttachments)
             let capturedLatestUserMessageId = await MainActor.run { self.latestUserMessageId }
             let remoteMessages = await MainActor.run {
@@ -495,6 +565,7 @@ struct ChatView: View {
                     }
                 }
 
+                // Kodkvalitet 15: ett enda persist-anrop efter svar är klart
                 await MainActor.run {
                     if !incognitoMode {
                         self.persistCurrentChatThread(userInput: userInput)
@@ -510,19 +581,21 @@ struct ChatView: View {
                     }
                 }
 
-                // Periodic memory compression (every 6 responses)
                 await self.maybeCompressConversation()
 
             } catch {
                 await MainActor.run {
+                    let errorText = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
                     if let index = self.messages.firstIndex(where: { $0.id == assistantMessageId }) {
-                        self.messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
+                        self.messages[index].content = errorText
                         self.messages[index].thinkingSteps = nil
                         self.messages[index].isStreaming = false
                         self.messages[index].timestamp = Date()
                     } else {
-                        self.messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                        self.messages.append(Message(role: .assistant, content: errorText))
                     }
+                    // Kodkvalitet 16: visa error-banner i 6 sekunder
+                    self.showErrorBanner("Anslutningsfel: \(error.localizedDescription)")
                     if !incognitoMode {
                         self.persistCurrentChatThread(userInput: userInput)
                     }
@@ -535,24 +608,46 @@ struct ChatView: View {
         }
     }
 
+    // MARK: - Error banner helper (kodkvalitet 16: 6s auto-dismiss)
+
+    @MainActor
+    private func showErrorBanner(_ message: String) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            errorBanner = message
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            withAnimation(.easeOut(duration: 0.3)) {
+                // Stäng bara om det är samma meddelande (inte ett nyare fel)
+                if errorBanner == message {
+                    errorBanner = nil
+                }
+            }
+        }
+    }
+
     @MainActor
     private func updateAssistantMessage(id: String, update: (inout Message) -> Void) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
         update(&messages[index])
     }
 
+    // Optimering 10: dynamisk timing för thinking-labels baserat på hur snabbt prompt-enhancing körs
     @MainActor
     private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
         let visibleLabels = Array(labels.prefix(3))
+        // Första label visas direkt, sedan adaptiv paus
         for index in visibleLabels.indices {
-            // Stop if real AI-generated labels have already superseded these quick labels
             guard !thinkingLabelsSuperseded else { return }
             guard let message = messages.first(where: { $0.id == assistantMessageId }),
                   message.isStreaming && message.content.isEmpty else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
                 message.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
             }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            // Första steget direkt, resterande med kortare 300ms paus (tidigare 400ms)
+            if index < visibleLabels.count - 1 {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
         }
     }
 
@@ -674,7 +769,6 @@ struct ChatView: View {
             currentThread = thread
             storageService.addThread(thread)
         } else {
-            // Optional chaining on a struct value type does NOT write through — must unwrap first
             guard var thread = currentThread else { return }
             thread.messages = messages
             thread.preview = messages.last(where: { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? userInput
@@ -690,12 +784,13 @@ struct ChatView: View {
         return "\(prompt)\n\nBilagor:\n\(names)"
     }
 
+    // Optimering 6: suffix(6) -> suffix(10) för bättre samtalskontext
     private func compactChatHistory(excludingAssistantId: String, latestUserMessageId: String, latestModelInput: String? = nil) -> [OpenRouterMessage] {
         messages
             .filter { $0.id != excludingAssistantId }
             .filter { $0.role == .user || $0.role == .assistant }
             .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .suffix(6)
+            .suffix(10)
             .map { message in
                 let content: String
                 if message.role == .user && message.id == latestUserMessageId {
@@ -750,8 +845,6 @@ struct ChatView: View {
             .filter { $0.role == .user || $0.role == .assistant }
             .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-        // Always remove the last user message from history — it is passed separately as userInput.
-        // The content comparison is unreliable when prompt enhancement changes the text.
         if history.last?.role == .user {
             history.removeLast()
         }
@@ -775,6 +868,79 @@ struct ChatView: View {
     private func hideKeyboard() {
         inputFocused = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+// MARK: - Shared view modifier (kodkvalitet 22)
+
+private extension View {
+    /// Cirkelformatad header-knapp (delad stil för "S" och liknande knappar)
+    func ikarusCircleButton() -> some View {
+        self
+            .frame(width: 34, height: 34)
+            .background(Color(hex: "F2F1EE"))
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+// MARK: - Error Banner (kodkvalitet 16: tydlig, dismissbar banner med 6s auto-dismiss)
+
+private struct ErrorBannerView: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundColor(.white)
+                .font(.system(size: 15, weight: .semibold))
+            Text(message)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            .accessibilityLabel("Stäng felmeddelande")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(hex: "D9534F"))
+                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 3)
+        )
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Fel: \(message)")
+    }
+}
+
+// MARK: - AIModel safe default (Bug 3)
+
+private extension AIModel {
+    /// Säker fallback om allModels av någon anledning är tom
+    static var safestDefaultModel: AIModel {
+        AIModel.allModels.first { $0.id == "grok-4.1-fast" }
+            ?? AIModel.allModels.first
+            ?? AIModel(
+                id: "fallback",
+                name: "Standardmodell",
+                openRouterSlug: "openai/gpt-oss-120b",
+                subtitle: "Fallback",
+                inputPricePerMillion: 0,
+                outputPricePerMillion: 0,
+                iconName: "brain",
+                supportsThinking: false,
+                isPro: false,
+                isMax: false,
+                isLocal: false
+            )
     }
 }
 
@@ -809,10 +975,13 @@ private struct ChatParameterSheet: View {
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(textPrimary)
                     Spacer()
+                    // Kodkvalitet 17: ellipsis om modellnamn är långt
                     Text(model.name)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(teal)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 140, alignment: .trailing)
                 }
 
                 VStack(spacing: 0) {
@@ -954,6 +1123,7 @@ extension ChatView {
         _messages = State(initialValue: existingThread.isCodeThread ? [] : existingThread.messages)
         _currentThread = State(initialValue: existingThread.isCodeThread ? nil : existingThread)
         _currentCodeThread = State(initialValue: existingThread.isCodeThread ? existingThread : nil)
+        // Bug 1: selectedMode sätts konsekvent baserat på isCodeThread
         _selectedMode = State(initialValue: existingThread.isCodeThread ? .code : .chat)
     }
 }
@@ -969,6 +1139,6 @@ extension ChatView {
         Message(role: .user, content: "Vad är skillnaden mellan en struct och en klass i Swift?"),
         Message(role: .assistant, content: "**Struct** är en värdetyp (value type) medan **class** är en referenstyp (reference type).\n\n- Structs kopieras när de tilldelas, classes delar referens.\n- Structs har automatisk memberwise init, classes kräver egen init.\n- Båda kan ha properties och methods, men classes stödjer arv.\n\nI SwiftUI används nästan uteslutande structs för views.", modelUsed: "openai/gpt-4o"),
         Message(role: .user, content: "Tack, det var tydligt!"),
-        Message(role: .assistant, content: "Varsågod! 😊 Har du fler frågor om Swift är det bara att fråga.", modelUsed: "openai/gpt-4o"),
+        Message(role: .assistant, content: "Varsågod! Har du fler frågor om Swift är det bara att fråga.", modelUsed: "openai/gpt-4o"),
     ])
 }

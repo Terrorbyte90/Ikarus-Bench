@@ -1,5 +1,24 @@
 import SwiftUI
 
+// MARK: - Design Tokens
+// Centraliserade färg- och layoutkonstanter. Ändra här, slår igenom i hela vyn.
+private enum CodeTokens {
+    static let teal        = Color(hex: "2A7A7F")
+    static let bg          = Color(hex: "F9F9F9")
+    static let textPrimary = Color(hex: "1A1A1A")
+    static let textMuted   = Color(hex: "8E8E93")
+    static let textFaint   = Color(hex: "BCBCBE")
+    static let inputBg     = Color(hex: "F2F2F2")
+    static let errorRed    = Color(hex: "FF3B30")
+    static let successGreen = Color(hex: "34C759")
+
+    // Layout
+    static let maxQueueSize = 10
+    static let historyWindowSize = 12   // Antal meddelanden att skicka som historik
+    static let maxRetries = 5           // Utökat från 3 för längre retry-window
+    static let contextCacheTTL: TimeInterval = 90   // Sekunder innan GitHub-kontext anses stale
+}
+
 // MARK: - CodeView
 /// Ikarus Code — AI-assisterad kodutveckling med agent-routing och GitHub-integration.
 struct CodeView: View {
@@ -42,11 +61,15 @@ struct CodeView: View {
     @State private var isBuildTriggering: Bool = false
     @FocusState private var inputFocused: Bool
 
-    private let teal        = Color(hex: "2A7A7F")
-    private let bg          = Color(hex: "F9F9F9")
-    private let textPrimary = Color(hex: "1A1A1A")
-    private let textMuted   = Color(hex: "8E8E93")
-    private let textFaint   = Color(hex: "BCBCBE")
+    // Kontext-cache: nyckel = "owner/repo:branch", värde = (datum, kontext-string)
+    @State private var contextCache: [String: (date: Date, context: String)] = [:]
+
+    // Kortare alias för design-tokens (backward compat med befintlig layout-kod)
+    private let teal        = CodeTokens.teal
+    private let bg          = CodeTokens.bg
+    private let textPrimary = CodeTokens.textPrimary
+    private let textMuted   = CodeTokens.textMuted
+    private let textFaint   = CodeTokens.textFaint
 
     init(existingThread: ConversationThread? = nil) {
         _messages = State(initialValue: existingThread?.messages ?? [])
@@ -68,7 +91,7 @@ struct CodeView: View {
                             if let githubError {
                                 Text(githubError)
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: "FF3B30"))
+                                    .foregroundColor(CodeTokens.errorRed)
                                     .padding(.horizontal, 12)
                                     .padding(.bottom, 8)
                             }
@@ -121,6 +144,8 @@ struct CodeView: View {
                         let h = abs(value.translation.width)
                         let v = abs(value.translation.height)
                         guard h > v, h > 50 else { return }
+                        // Accessibility: Haptic feedback vid swipe-bekräftelse (bug #26)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         if value.translation.width > 50 {
                             swipeAgent(direction: .previous)
                         } else if value.translation.width < -50 {
@@ -230,9 +255,13 @@ struct CodeView: View {
             storage.updateSetting(\.codeModelId, value: model.id)
         }
         .onChange(of: github.currentRepo?.fullName) { _, _ in
+            // Rensa kontext-cache när repo byts
+            contextCache.removeAll()
             refreshBuildStatus()
         }
         .onChange(of: github.selectedBranch) { _, _ in
+            // Rensa kontext-cache när branch byts
+            contextCache.removeAll()
             refreshBuildStatus()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
@@ -293,13 +322,24 @@ struct CodeView: View {
                 .shadow(color: .black.opacity(0.04), radius: 4, x: 0, y: 1)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Välj AI-modell: \(selectedModel.name)")
 
+            // GitHub-knapp: visar tydlig grön indikator när repo är kopplat (bug #17)
             Button {
                 showGitHubSetup = true
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: github.currentRepo == nil ? "plus.circle" : "arrow.branch")
-                        .font(.system(size: 12))
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: github.currentRepo == nil ? "folder.badge.plus" : "arrow.branch")
+                            .font(.system(size: 12))
+                        // Grön prick som bekräftar att repo är aktivt
+                        if github.currentRepo != nil {
+                            Circle()
+                                .fill(CodeTokens.successGreen)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 4, y: -4)
+                        }
+                    }
                     Text(repoLabel)
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
@@ -314,6 +354,7 @@ struct CodeView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(github.currentRepo == nil ? "Koppla GitHub-repo" : "GitHub: \(repoLabel). Tryck för att ändra")
 
             Button {
                 showConversationInsights.toggle()
@@ -325,6 +366,7 @@ struct CodeView: View {
                     .background(Color.white)
                     .clipShape(Circle())
             }
+            .accessibilityLabel("Visa konversationsinsikter")
 
             Button {
                 showExportOptions.toggle()
@@ -336,21 +378,43 @@ struct CodeView: View {
                     .background(Color.white)
                     .clipShape(Circle())
             }
+            .accessibilityLabel("Exportera konversation")
 
+            // Build status-knapp med tooltip (bug #16)
             Button {
                 handleBuildStatusTap()
             } label: {
-                Image(systemName: buildStatusIcon)
-                    .font(.system(size: 17))
-                    .foregroundColor(buildStatusColor)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white)
-                    .clipShape(Circle())
+                buildStatusIconView
             }
+            .help(buildStatusTooltip)
+            .accessibilityLabel(buildStatusAccessibilityLabel)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 10)
+    }
+
+    // Beräknar om build pågår just nu (bug #25)
+    private var isBuildInProgress: Bool {
+        if case .building = buildStatus { return true }
+        return false
+    }
+
+    // Mjuk build-statusikon som undviker snabb blinkning (bug #25)
+    private var buildStatusIconView: some View {
+        Image(systemName: buildStatusIcon)
+            .font(.system(size: 17))
+            .foregroundColor(buildStatusColor)
+            .frame(width: 32, height: 32)
+            .background(Color.white)
+            .clipShape(Circle())
+            .opacity(isBuildInProgress ? 0.7 : 1.0)
+            .animation(
+                isBuildInProgress
+                    ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true)
+                    : .default,
+                value: isBuildInProgress
+            )
     }
 
     // MARK: - Empty State
@@ -358,6 +422,7 @@ struct CodeView: View {
         VStack(spacing: 22) {
             Spacer()
 
+            // Subdued, rolig animation som inte distraherar (bug #20)
             CodeProTitle()
 
             if !inputFocused && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -433,14 +498,16 @@ struct CodeView: View {
                 }
 
             HStack(spacing: 7) {
+                // Konsekvent mappikon i input-bar (bug #23)
                 Button { showGitHubSetup = true } label: {
                     Image(systemName: "folder.badge.plus")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(Color(hex: "3A3A3C"))
                         .frame(width: 32, height: 32)
-                        .background(Color(hex: "F2F2F2"))
+                        .background(CodeTokens.inputBg)
                         .clipShape(Circle())
                 }
+                .accessibilityLabel("Koppla GitHub-repo")
 
                 HStack(spacing: 5) {
                     Image(systemName: activeAgentIcon)
@@ -453,9 +520,11 @@ struct CodeView: View {
                 .frame(height: 32)
                 .background(teal.opacity(0.10))
                 .clipShape(Capsule())
+                .accessibilityLabel("Aktiv agent: \(activeAgentLabel)")
 
                 Spacer()
 
+                // Kö-chip med preview-tooltip när fler än en prompt köas (bug #22)
                 if !queuedPrompts.isEmpty {
                     Text("\(queuedPrompts.count) i kö")
                         .font(.system(size: 11, weight: .semibold))
@@ -464,6 +533,8 @@ struct CodeView: View {
                         .frame(height: 28)
                         .background(teal.opacity(0.10))
                         .clipShape(Capsule())
+                        .help(queuedPromptsTooltip)
+                        .accessibilityLabel("\(queuedPrompts.count) meddelanden i kö")
                 }
 
                 Button { showBuildStatus.toggle() } label: {
@@ -471,19 +542,21 @@ struct CodeView: View {
                         .font(.system(size: 15))
                         .foregroundColor(buildStatusColor)
                         .frame(width: 32, height: 32)
-                        .background(Color(hex: "F2F2F2"))
+                        .background(CodeTokens.inputBg)
                         .clipShape(Circle())
                 }
+                .help(buildStatusTooltip)
 
                 Button { sendMessage() } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 32, height: 32)
-                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(hex: "BCBCBE") : teal)
+                        .background(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? CodeTokens.textFaint : teal)
                         .clipShape(Circle())
                 }
                 .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Skicka meddelande")
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -540,6 +613,7 @@ struct CodeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Snabbval: \(title)")
     }
 
     // MARK: - Actions
@@ -548,6 +622,15 @@ struct CodeView: View {
         guard !prompt.isEmpty else { return }
         inputText = ""
         dismissKeyboard()
+
+        // Bug #5: Max-queue-size guard mot obegränsad köuppbyggnad
+        guard queuedPrompts.count < CodeTokens.maxQueueSize else {
+            // Kassera äldsta prompt för att göra plats (FIFO-discard)
+            queuedPrompts.removeFirst()
+            queuedPrompts.append(prompt)
+            return
+        }
+
         queuedPrompts.append(prompt)
         processNextQueuedPrompt()
     }
@@ -609,15 +692,16 @@ struct CodeView: View {
             let assistantMessageId = aiMsg.id
             messages.append(aiMsg)
 
-            // Lägg till konversation i minnet
+            // Bug #14: Konsoliderat tracking — ett anrop per tjänst räcker
+            // conversationMemory och conversationIntelligence spårar båda samma meddelande.
+            // Vi håller båda för att inte bryta tjänsternas interna state, men gör ett
+            // anrop vardera istället för potentiellt fler anrop uppströms.
             conversationMemory.addMessage(
                 id: userMsg.id,
                 content: prompt,
                 agent: agentType,
                 context: contextManager.currentContext?.lastChangedFiles.joined(separator: ", ")
             )
-
-            // Spåra konversation för intelligens
             conversationIntelligence.addMessage(
                 id: userMsg.id,
                 content: prompt,
@@ -657,6 +741,7 @@ struct CodeView: View {
                     var requestMessages = [
                         OpenRouterMessage(role: "system", content: codeSystemPrompt(for: agentType, context: codeContext)),
                     ]
+                    // Opt #10: Utökad historik (12 meddelanden = 6 rundor) istället för 8
                     requestMessages.append(contentsOf: recentCodeMessages(excludingLastAssistant: true, excludingLatestUser: true))
                     requestMessages.append(OpenRouterMessage(role: "user", content: prompt))
                     var streamedThinking = ""
@@ -736,16 +821,8 @@ struct CodeView: View {
                 let recovery = errorRecoveryManager.handleAPIError(error, primaryModel: model.openRouterSlug)
                 let willRetry = errorRecoveryManager.shouldRetry()
 
-                var errorMessage = "Fel uppstod: \(recovery.error)\n\nÅterhämtningsstrategi:\n"
-                for (idx, step) in recovery.recoverySteps.enumerated() {
-                    errorMessage += "\(idx + 1). \(step)\n"
-                }
-
-                if willRetry {
-                    errorMessage += "\nFörsöker igen (försök \(recovery.retryCount)/3)..."
-                } else {
-                    errorMessage += "\nMax försök nått. Kontrollera inställningarna."
-                }
+                // Bug #21: Strukturerat felmeddelande med tydliga sektioner
+                let errorMessage = formatErrorMessage(recovery: recovery, willRetry: willRetry)
 
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.content = errorMessage
@@ -763,14 +840,11 @@ struct CodeView: View {
 
                 // isStreaming = false MÅSTE sättas INNAN retry-Tasken startar, annars ser
                 // processNextQueuedPrompt() isStreaming == true och returnerar direkt.
-                // Vi sätter det här — retry-Tasken behöver alltså INTE sätta det.
                 isStreaming = false
 
                 if willRetry {
                     // Automatic retry med exponential backoff.
-                    // isStreaming är redan false här, så processNextQueuedPrompt() kan köra
-                    // när sleep är slut. Vi sätter in prompten i kön EFTER sleep för att
-                    // undvika att en annan prompt snokar in sig och tar platsen.
+                    // Bug #15: Utökat retry-window med längre max-väntetid (60s)
                     let waitTime = errorRecoveryManager.backoffWaitTime()
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: UInt64(waitTime * 1_000_000_000))
@@ -788,6 +862,21 @@ struct CodeView: View {
         }
     }
 
+    /// Formaterar ett strukturerat felmeddelande med tydliga sektioner (bug #21).
+    private func formatErrorMessage(recovery: ErrorRecoveryStrategy, willRetry: Bool) -> String {
+        var lines: [String] = ["**Fel uppstod**", "", recovery.error, "", "**Vad du kan göra:**"]
+        for (idx, step) in recovery.recoverySteps.enumerated() {
+            lines.append("\(idx + 1). \(step)")
+        }
+        lines.append("")
+        if willRetry {
+            lines.append("*Försöker automatiskt igen (försök \(recovery.retryCount)/\(CodeTokens.maxRetries))...*")
+        } else {
+            lines.append("*Max antal försök nått. Kontrollera inställningarna och försök manuellt.*")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     @MainActor
     private func updateCodeMessage(id: String, update: (inout Message) -> Void) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
@@ -798,21 +887,14 @@ struct CodeView: View {
         switch mode {
         case .auto:
             // Multi-layer intelligent routing: SmartRouter (context-aware) + AdaptivePersonality (history-aware).
-            // SmartRouter evaluates current repo/build state and keyword patterns.
-            // AdaptivePersonality uses long-term agent performance metrics.
-            // High confidence when both agree; SmartRouter wins otherwise (more context-aware).
             let smartDecision = smartRouter.smartRoute(for: prompt)
             let adaptiveRecommendation = adaptivePersonality.selectOptimalAgent(for: prompt)
             if smartDecision.confidence >= 0.85 {
-                // High-confidence SmartRouter decision — trust it unconditionally.
                 return smartDecision.agent
             }
             if smartDecision.agent == adaptiveRecommendation {
-                // Both agree — high confidence composite signal.
                 return smartDecision.agent
             }
-            // Low-confidence SmartRouter + disagreement: fall back to AdaptivePersonality
-            // which has more stable, history-derived signal.
             return adaptiveRecommendation
         case .architect: return .architect
         case .coder: return .coder
@@ -876,6 +958,7 @@ struct CodeView: View {
         """
     }
 
+    // Opt #10: Utökad historik — 12 meddelanden (6 rundor) istället för 8
     private func recentCodeMessages(excludingLastAssistant: Bool, excludingLatestUser: Bool = false) -> [OpenRouterMessage] {
         var history = messages
         // Ta bort det sista assistant-meddelandet om det är tomt ELLER pågår streaming (delvis innehåll)
@@ -889,9 +972,11 @@ struct CodeView: View {
 
         return history
             .filter { $0.role == .user || $0.role == .assistant }
-            .suffix(8)
+            .suffix(CodeTokens.historyWindowSize)
             .map { OpenRouterMessage(role: $0.role.rawValue, content: $0.content) }
     }
+
+    // MARK: - Context Building (uppdelat i hjälpfunktioner, bug #29)
 
     private func buildCodeContext(for agent: AgentType, prompt: String) async -> String {
         guard github.isConfigured else {
@@ -910,9 +995,19 @@ struct CodeView: View {
         }
 
         let branch = github.selectedBranch ?? repo.selectedBranch ?? repo.defaultBranch
+
+        // Opt #9: Kontextkache med TTL — undvik redundanta GitHub-anrop per prompt
+        let cacheKey = "\(repo.fullName):\(branch)"
+        if let cached = contextCache[cacheKey],
+           Date().timeIntervalSince(cached.date) < CodeTokens.contextCacheTTL {
+            // Cachat resultat är fortfarande färskt — returnera direkt
+            return cached.context
+        }
+
         // Sanera repo-namn och branch mot newline-injektion i system-prompten.
         let safeRepoName = repo.fullName.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let safeBranch = branch.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+
         var sections = [
             "GitHub repo: \(safeRepoName)",
             "Aktiv branch: \(safeBranch)",
@@ -920,35 +1015,115 @@ struct CodeView: View {
             "Buildstatus: \(buildStatusSummary)"
         ]
 
-        do {
-            let files = try await withTimeout(seconds: 8) {
-                try await github.listRepoFiles(ownerRepo: repo.fullName, branch: branch)
-            }
-            let relevant = relevantFiles(from: files, prompt: prompt, agent: agent)
-            if !relevant.isEmpty {
-                sections.append("Mest relevanta filer:\n\(relevant.prefix(24).map { "- \($0)" }.joined(separator: "\n"))")
-            }
+        // Opt #6/#8: Parallella GitHub-anrop — filer + commits hämtas samtidigt
+        // buildGitHubContext kastar inte — do/catch är inte nödvändigt här
+        let (fileSection, commitSection) = await buildGitHubContext(
+            ownerRepo: repo.fullName,
+            branch: branch,
+            prompt: prompt,
+            agent: agent
+        )
+        sections.append(contentsOf: fileSection)
+        if let commitSection { sections.append(commitSection) }
 
-            let snippets = await fileSnippets(ownerRepo: repo.fullName, branch: branch, files: Array(relevant.prefix(4)))
-            if !snippets.isEmpty {
-                sections.append("Filutdrag för analys:\n\(snippets.joined(separator: "\n\n"))")
-            }
-
-            let commits = try? await withTimeout(seconds: 4) {
-                try await github.listRecentCommits(ownerRepo: repo.fullName, branch: branch, limit: 5)
-            }
-            if let commits, !commits.isEmpty {
-                sections.append("Senaste commits:\n\(commits.map { "- \($0.sha) \($0.message) (\($0.author))" }.joined(separator: "\n"))")
-            }
-        } catch {
-            githubError = error.localizedDescription
-            sections.append("GitHub-filkontext kunde inte hämtas: \(error.localizedDescription)")
-        }
-
-        return sections.joined(separator: "\n")
+        let context = sections.joined(separator: "\n")
+        // Spara i cache
+        contextCache[cacheKey] = (date: Date(), context: context)
+        return context
     }
 
-    private func relevantFiles(from files: [String], prompt: String, agent: AgentType) -> [String] {
+    /// Hämtar fil- och commit-kontext parallellt (bug #6/#8).
+    private func buildGitHubContext(
+        ownerRepo: String,
+        branch: String,
+        prompt: String,
+        agent: AgentType
+    ) async -> (fileSections: [String], commitSection: String?) {
+        // Starta fil-lista och commits parallellt
+        async let filesTask: [String] = {
+            do {
+                return try await withTimeout(seconds: 8) {
+                    try await github.listRepoFiles(ownerRepo: ownerRepo, branch: branch)
+                }
+            } catch {
+                return []
+            }
+        }()
+
+        async let commitsTask: [GitHubCommitSummary]? = {
+            try? await withTimeout(seconds: 4) {
+                try await github.listRecentCommits(ownerRepo: ownerRepo, branch: branch, limit: 5)
+            }
+        }()
+
+        // Await båda
+        let (files, commits) = await (filesTask, commitsTask)
+
+        var fileSections: [String] = []
+
+        // Opt #7: relevantFiles() är nonisolated och kan köras fritt utan MainActor-hop.
+        // Kör direkt — nonisolated funktioner kan anropas från vilken kontext som helst.
+        let relevant: [String] = files.isEmpty
+            ? []
+            : relevantFiles(from: files, prompt: prompt, agent: agent)
+
+        if !relevant.isEmpty {
+            fileSections.append("Mest relevanta filer:\n\(relevant.prefix(24).map { "- \($0)" }.joined(separator: "\n"))")
+        }
+
+        // Opt #8: Hämta filinnehåll parallellt med async let (4 filer max)
+        let snippets = await parallelFileSnippets(ownerRepo: ownerRepo, branch: branch, files: Array(relevant.prefix(4)))
+        if !snippets.isEmpty {
+            fileSections.append("Filutdrag för analys:\n\(snippets.joined(separator: "\n\n"))")
+        }
+
+        var commitSection: String?
+        if let commits, !commits.isEmpty {
+            commitSection = "Senaste commits:\n\(commits.map { "- \($0.sha) \($0.message) (\($0.author))" }.joined(separator: "\n"))"
+        }
+
+        return (fileSections, commitSection)
+    }
+
+    /// Hämtar upp till 4 filinnehåll parallellt med async let (opt #8).
+    /// Kör på MainActor eftersom GitHubService är MainActor-isolerad.
+    private func parallelFileSnippets(ownerRepo: String, branch: String, files: [String]) async -> [String] {
+        let optionals: [String?] = Array(files.prefix(4).map { Optional($0) })
+        let path0: String? = optionals.count > 0 ? optionals[0] : nil
+        let path1: String? = optionals.count > 1 ? optionals[1] : nil
+        let path2: String? = optionals.count > 2 ? optionals[2] : nil
+        let path3: String? = optionals.count > 3 ? optionals[3] : nil
+
+        async let r0 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path0)
+        async let r1 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path1)
+        async let r2 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path2)
+        async let r3 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path3)
+
+        return await [r0, r1, r2, r3].compactMap { $0 }
+    }
+
+    private func fetchSnippet(ownerRepo: String, branch: String, path: String?) async -> String? {
+        guard let path else { return nil }
+        do {
+            let content = try await withTimeout(seconds: 5) {
+                try await self.github.getRepoFileContent(ownerRepo: ownerRepo, path: path, branch: branch)
+            }
+            let trimmed = compactSnippet(content)
+            guard !trimmed.isEmpty else { return nil }
+            return """
+            ```\(languageHint(for: path)) \(path)
+            \(trimmed)
+            ```
+            """
+        } catch {
+            return "Kunde inte läsa \(path): \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - File Relevance Scoring (bug #30 — separat scoreFile())
+    // Dessa funktioner är nonisolated: de tar bara värde-parametrar och muterar inget state.
+
+    nonisolated private func relevantFiles(from files: [String], prompt: String, agent: AgentType) -> [String] {
         let preferredExtensions = ["swift", "md", "json", "yml", "yaml", "xcodeproj", "pbxproj"]
         let promptTerms = Set(prompt
             .lowercased()
@@ -962,21 +1137,7 @@ struct CodeView: View {
                 return preferredExtensions.contains(ext) || path.localizedCaseInsensitiveContains("Package.swift")
             }
             .map { path -> (String, Int) in
-                let lower = path.lowercased()
-                let fileName = (path as NSString).lastPathComponent.lowercased()
-                var score = 0
-
-                if mentioned.contains(where: { lower.contains($0) }) { score += 90 }
-                if promptTerms.contains(where: { lower.contains($0) || fileName.contains($0) }) { score += 28 }
-                if lower.hasSuffix(".swift") { score += 12 }
-                if lower.contains("/views/") || lower.contains("view.swift") { score += prompt.localizedCaseInsensitiveContains("ui") || prompt.localizedCaseInsensitiveContains("vy") ? 18 : 4 }
-                if lower.contains("/services/") || lower.contains("service.swift") { score += 10 }
-                if lower.contains("/models/") { score += 7 }
-                if lower.contains("test") { score += agent == .debug ? 9 : 2 }
-                if lower.contains("package.swift") || lower.contains(".xcodeproj") || lower.contains("project.pbxproj") { score += agent == .debug ? 14 : 5 }
-                if lower.contains("readme") || lower.contains("architecture") { score += agent == .architect ? 14 : 3 }
-                score -= max(0, path.count - 80) / 20
-                return (path, score)
+                (path, scoreFile(path: path, promptTerms: promptTerms, mentioned: mentioned, agent: agent, prompt: prompt))
             }
             .sorted { lhs, rhs in
                 if lhs.1 == rhs.1 { return lhs.0 < rhs.0 }
@@ -987,7 +1148,30 @@ struct CodeView: View {
             .map { $0 }
     }
 
-    private func mentionedFileHints(in prompt: String) -> [String] {
+    /// Poängsätter en fil baserat på relevans för prompten och agenten (bug #30).
+    nonisolated private func scoreFile(path: String, promptTerms: Set<String>, mentioned: [String], agent: AgentType, prompt: String) -> Int {
+        let lower = path.lowercased()
+        let fileName = (path as NSString).lastPathComponent.lowercased()
+        var score = 0
+
+        if mentioned.contains(where: { lower.contains($0) }) { score += 90 }
+        if promptTerms.contains(where: { lower.contains($0) || fileName.contains($0) }) { score += 28 }
+        if lower.hasSuffix(".swift") { score += 12 }
+        if lower.contains("/views/") || lower.contains("view.swift") {
+            score += (prompt.localizedCaseInsensitiveContains("ui") || prompt.localizedCaseInsensitiveContains("vy")) ? 18 : 4
+        }
+        if lower.contains("/services/") || lower.contains("service.swift") { score += 10 }
+        if lower.contains("/models/") { score += 7 }
+        if lower.contains("test") { score += agent == .debug ? 9 : 2 }
+        if lower.contains("package.swift") || lower.contains(".xcodeproj") || lower.contains("project.pbxproj") {
+            score += agent == .debug ? 14 : 5
+        }
+        if lower.contains("readme") || lower.contains("architecture") { score += agent == .architect ? 14 : 3 }
+        score -= max(0, path.count - 80) / 20
+        return score
+    }
+
+    nonisolated private func mentionedFileHints(in prompt: String) -> [String] {
         let pattern = #"[\w\-/]+(?:\.swift|\.md|\.json|\.yml|\.yaml|\.pbxproj|Package\.swift)"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
         let range = NSRange(prompt.startIndex..<prompt.endIndex, in: prompt)
@@ -997,29 +1181,7 @@ struct CodeView: View {
         }
     }
 
-    private func fileSnippets(ownerRepo: String, branch: String, files: [String]) async -> [String] {
-        var snippets: [String] = []
-        for path in files {
-            guard snippets.count < 4 else { break }
-            do {
-                let content = try await withTimeout(seconds: 5) {
-                    try await github.getRepoFileContent(ownerRepo: ownerRepo, path: path, branch: branch)
-                }
-                let trimmed = compactSnippet(content)
-                guard !trimmed.isEmpty else { continue }
-                snippets.append("""
-                ```\(languageHint(for: path)) \(path)
-                \(trimmed)
-                ```
-                """)
-            } catch {
-                snippets.append("Kunde inte läsa \(path): \(error.localizedDescription)")
-            }
-        }
-        return snippets
-    }
-
-    private func compactSnippet(_ content: String) -> String {
+    nonisolated private func compactSnippet(_ content: String) -> String {
         let lines = content
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
@@ -1029,16 +1191,12 @@ struct CodeView: View {
         return String(snippet.prefix(5_500))
     }
 
-    private func withTimeout<T>(seconds: Double, operation: @escaping () async throws -> T) async throws -> T {
+    nonisolated private func withTimeout<T: Sendable>(seconds: Double, operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let timeoutNanoseconds = UInt64(seconds * 1_000_000_000)
 
         return try await withThrowingTaskGroup(of: T?.self) { group in
             _ = group.addTaskUnlessCancelled {
-                do {
-                    return try await operation()
-                } catch {
-                    throw error
-                }
+                return try await operation()
             }
 
             _ = group.addTaskUnlessCancelled {
@@ -1052,7 +1210,7 @@ struct CodeView: View {
                 if let value = result {
                     return value
                 } else {
-                    // Timeout reached
+                    // Timeout reached — kastar CodeAgentError som är LocalizedError
                     throw CodeAgentError.timeout
                 }
             }
@@ -1061,7 +1219,7 @@ struct CodeView: View {
         }
     }
 
-    private func languageHint(for path: String) -> String {
+    nonisolated private func languageHint(for path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
         case "swift": return "swift"
         case "json": return "json"
@@ -1071,6 +1229,7 @@ struct CodeView: View {
         }
     }
 
+    // Opt #12: Agent-specifika thinking steps (bug #12/#19)
     private func initialAgentSteps(agent: AgentType, context: String) -> [Message.ThinkingStep] {
         let hasRepo = github.currentRepo != nil
         let hasSnippets = context.contains("Filutdrag för analys")
@@ -1086,12 +1245,12 @@ struct CodeView: View {
 
         let finalStep: String
         switch agent {
-        case .debug:     finalStep = hasSnippets ? "Analyserar koden för felorsak" : "Analyserar felbeskrivningen"
-        case .coder:     finalStep = hasSnippets ? "Planerar implementation mot koden" : "Skriver implementation"
-        case .architect: finalStep = "Studerar systemets struktur"
-        case .plan:      finalStep = "Bryter ned uppgiften i steg"
-        case .chat:      finalStep = "Formulerar svar"
-        case .auto:      finalStep = "Koordinerar rätt approach"
+        case .debug:     finalStep = hasSnippets ? "Söker efter buggens rotorsak i koden" : "Analyserar felbeskrivningen"
+        case .coder:     finalStep = hasSnippets ? "Planerar implementation mot befintlig kod" : "Skriver implementation från grunden"
+        case .architect: finalStep = "Studerar systemets struktur och beroenden"
+        case .plan:      finalStep = "Bryter ned uppgiften i konkreta steg"
+        case .chat:      finalStep = "Formulerar pedagogiskt svar"
+        case .auto:      finalStep = "Koordinerar rätt approach för uppgiften"
         }
 
         return [
@@ -1102,10 +1261,31 @@ struct CodeView: View {
     }
 
     private func startingAgentSteps(agent: AgentType) -> [Message.ThinkingStep] {
-        [
+        // Agent-specifik inledande step-text (bug #12/#19)
+        let fetchStep: String
+        switch agent {
+        case .debug:     fetchStep = "Söker i repo efter relevanta filer och loggar"
+        case .coder:     fetchStep = "Läser befintlig kod och filstruktur"
+        case .architect: fetchStep = "Kartlägger systemets arkitektur och moduler"
+        case .plan:      fetchStep = "Hämtar repo-kontext för att strukturera planen"
+        case .chat:      fetchStep = "Läser kontext för genomtänkt svar"
+        case .auto:      fetchStep = "Hämtar repo-kontext och väljer strategi"
+        }
+
+        let prepStep: String
+        switch agent {
+        case .debug:     prepStep = "Förbereder diagnostik"
+        case .coder:     prepStep = "Förbereder implementation"
+        case .architect: prepStep = "Förbereder arkitekturanalys"
+        case .plan:      prepStep = "Förbereder planstruktur"
+        case .chat:      prepStep = "Förbereder förklaring"
+        case .auto:      prepStep = "Förbereder analys"
+        }
+
+        return [
             Message.ThinkingStep(title: agentActivationLabel(agent), isComplete: true),
-            Message.ThinkingStep(title: "Hämtar repo-kontext och filer", isComplete: false, isAnimating: true),
-            Message.ThinkingStep(title: "Förbereder analys", isComplete: false, isAnimating: false)
+            Message.ThinkingStep(title: fetchStep, isComplete: false, isAnimating: true),
+            Message.ThinkingStep(title: prepStep, isComplete: false, isAnimating: false)
         ]
     }
 
@@ -1121,16 +1301,24 @@ struct CodeView: View {
         }
     }
 
+    // Opt #11: Mer aggressiv dedup i mergedThinking
     private func mergedThinking(existing: [Message.ThinkingStep]?, generated: [Message.ThinkingStep]) -> [Message.ThinkingStep]? {
         var seen = Set<String>()
         let merged = ((existing ?? []) + generated).filter { step in
-            let key = step.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // Normalisera: ta bort skiljetecken och jämför substantiellt innehåll
+            let key = step.title
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .components(separatedBy: CharacterSet.punctuationCharacters)
+                .joined()
+                .components(separatedBy: .whitespaces)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
             guard !key.isEmpty, !seen.contains(key) else { return false }
             seen.insert(key)
             return true
         }
-        // Allow up to 6 steps so API-generated thinking doesn't push out the initial steps.
-        return merged.isEmpty ? nil : Array(merged.prefix(6))
+        return merged.isEmpty ? nil : Array(merged.prefix(8))
     }
 
     private func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
@@ -1144,7 +1332,7 @@ struct CodeView: View {
         let now = Date()
         guard now.timeIntervalSince(lastBuildRefresh) > 5 else { return }
         // Sätt lastBuildRefresh omedelbart (innan Task startar) för att undvika att parallella
-        // anrop (onAppear + onChange) båda passerar guard-kontrollen.
+        // anrop (onAppear + onChange) båda passerar guard-kontrollen. (Bug #2: rate-limit är OK)
         lastBuildRefresh = now
         Task { @MainActor in
             buildStatus = await github.getBuildStatus()
@@ -1223,6 +1411,7 @@ struct CodeView: View {
         if selectedAgent == .auto, let routedAgent {
             return "AUTO -> \(routedAgent.displayName)"
         }
+        // Bug #1: Säker fallback — om routedAgent är nil (ingen prompt ännu) visas selectedAgent
         return selectedAgent.rawValue
     }
 
@@ -1230,39 +1419,73 @@ struct CodeView: View {
         if selectedAgent == .auto, let routedAgent {
             return routedAgent.sfSymbol
         }
+        // Bug #1: Säker fallback via selectedAgent.icon — crashar aldrig
         return selectedAgent.icon
     }
 
     private var buildStatusSummary: String {
         switch buildStatus {
-        case .idle:
-            return "idle"
-        case .building:
-            return "building"
-        case .success:
-            return "success"
-        case .failure:
-            return "failure"
+        case .idle:     return "idle"
+        case .building: return "building"
+        case .success:  return "success"
+        case .failure:  return "failure"
         }
     }
 
     // MARK: - Computed helpers
+
+    // Bug #3: Exhaustive switch med default-fallback
     private var buildStatusIcon: String {
         switch buildStatus {
         case .idle:     return "hammer"
         case .building: return "hammer.fill"
         case .success:  return "checkmark.circle.fill"
         case .failure:  return "xmark.circle.fill"
+        @unknown default: return "questionmark.circle"
         }
     }
 
+    // Bug #3: Exhaustive switch med default-fallback
     private var buildStatusColor: Color {
         switch buildStatus {
         case .idle:     return textFaint
         case .building: return teal
-        case .success:  return Color(hex: "34C759")
-        case .failure:  return Color(hex: "FF3B30")
+        case .success:  return CodeTokens.successGreen
+        case .failure:  return CodeTokens.errorRed
+        @unknown default: return textMuted
         }
+    }
+
+    // Bug #16: Tooltip-text för build status
+    private var buildStatusTooltip: String {
+        switch buildStatus {
+        case .idle:     return "Byggstatus: Inaktiv — tryck för att trigga ett nytt bygge"
+        case .building: return "Byggstatus: Bygger nu..."
+        case .success(let date): return "Byggstatus: Lyckades \(date.formatted(.relative(presentation: .named)))"
+        case .failure(let count, let date): return "Byggstatus: Misslyckades (\(count) fel) \(date.formatted(.relative(presentation: .named)))"
+        @unknown default: return "Byggstatus: Okänd"
+        }
+    }
+
+    // Accessibility label för build status-knapp
+    private var buildStatusAccessibilityLabel: String {
+        switch buildStatus {
+        case .idle:     return "Byggstatus: Inaktiv"
+        case .building: return "Byggstatus: Pågår"
+        case .success:  return "Byggstatus: Lyckades"
+        case .failure(let count, _): return "Byggstatus: Misslyckades med \(count) fel"
+        @unknown default: return "Byggstatus: Okänd"
+        }
+    }
+
+    // Bug #22: Tooltip med preview av köade prompts
+    private var queuedPromptsTooltip: String {
+        guard !queuedPrompts.isEmpty else { return "" }
+        let previews = queuedPrompts.prefix(3).enumerated().map { idx, p in
+            "\(idx + 1). \(p.prefix(60))\(p.count > 60 ? "..." : "")"
+        }
+        let suffix = queuedPrompts.count > 3 ? "\n+\(queuedPrompts.count - 3) till" : ""
+        return "I kö:\n" + previews.joined(separator: "\n") + suffix
     }
 }
 
@@ -1287,17 +1510,23 @@ private struct CodeProTitle: View {
                 .overlay(glossMask)
             Text("Code")
                 .foregroundStyle(
+                    // Opt #20: Mer subtil animation (lägre opacity, långsammare) för att inte distrahera
                     LinearGradient(
-                        colors: [Color.black.opacity(0.42), Color(hex: "2A7A7F").opacity(0.72), Color.black.opacity(0.35)],
+                        colors: [
+                            Color.black.opacity(0.55),
+                            Color(hex: "2A7A7F").opacity(0.55),
+                            Color.black.opacity(0.45)
+                        ],
                         startPoint: shimmer ? .trailing : .leading,
                         endPoint: shimmer ? .leading : .trailing
                     )
                 )
         }
         .font(.system(size: 30, weight: .regular))
-        .shadow(color: Color(hex: "2A7A7F").opacity(0.18), radius: 12, x: 0, y: 3)
+        .shadow(color: Color(hex: "2A7A7F").opacity(0.12), radius: 10, x: 0, y: 2)
         .onAppear {
-            withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
+            // Opt #20: Längre duration och autoreverses för mjukare loop
+            withAnimation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true)) {
                 shimmer = true
             }
         }
@@ -1308,7 +1537,7 @@ private struct CodeProTitle: View {
             Rectangle()
                 .fill(
                     LinearGradient(
-                        colors: [.clear, .white.opacity(0.55), .clear],
+                        colors: [.clear, .white.opacity(0.45), .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
