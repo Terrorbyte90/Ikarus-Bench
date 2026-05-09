@@ -165,7 +165,8 @@ final class LocalModelSession: ObservableObject {
 
         return try await Task.detached(priority: .userInitiated) {
             var attempt = 0
-            while true {
+            let maxAttempts = 3
+            while attempt < maxAttempts {
                 try Task.checkCancellation()
 
                 var nsError: NSError?
@@ -194,6 +195,12 @@ final class LocalModelSession: ObservableObject {
 
                 return result
             }
+            // Retry loop exhausted without generating a response.
+            throw NSError(
+                domain: "LlamaCppBridge",
+                code: 9,
+                userInfo: [NSLocalizedDescriptionKey: "Lokal modell svarade inte efter \(maxAttempts) försök. Försök igen."]
+            )
         }.value
     }
 

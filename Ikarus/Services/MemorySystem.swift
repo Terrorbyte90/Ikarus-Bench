@@ -71,9 +71,9 @@ final class MemorySystem: ObservableObject {
     @Published private(set) var memories: [AppMemory] = []
     @Published private(set) var isExtracting: Bool = false
 
-    private let storageKey = "ikarus_memories_v2"
     // Skyddar mot att flera autoExtract-anrop körs samtidigt
     private var extractionTask: Task<Void, Never>? = nil
+    private var debounceTask: Task<Void, Never>? = nil
     private var cancellables = Set<AnyCancellable>()
 
     private init() {
@@ -132,6 +132,7 @@ final class MemorySystem: ObservableObject {
 
     /// Rankar minnen efter relevans för en given fråga.
     /// Tar hänsyn till: nyckelordsmatch, tidsfärskhet, användningsfrekvens och förtroende.
+    /// Scoring-beräkningarna sker via en nonisolated hjälpfunktion för att inte blockera main thread.
     func relevantContext(for query: String, limit: Int = 8) -> String {
         let stored = StorageService.shared.settings.contextFile
         if !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -143,6 +144,16 @@ final class MemorySystem: ObservableObject {
 
         guard !memories.isEmpty else { return "" }
 
+        // Pass snapshot to nonisolated scorer to avoid blocking the main thread
+        let snapshot = memories
+        let ranked = Self.scoreMemories(snapshot, for: query, limit: limit)
+
+        guard !ranked.isEmpty else { return "" }
+        return "### Relevanta minnen\n" + ranked.map { "- [\($0.category.rawValue)] \($0.content)" }.joined(separator: "\n")
+    }
+
+    /// Nonisolated scoring helper — safe to call without holding the MainActor.
+    private nonisolated static func scoreMemories(_ memories: [AppMemory], for query: String, limit: Int) -> [AppMemory] {
         // Tokenisera frågan – ord längre än 2 tecken
         let queryTokens = Set(query
             .lowercased()
@@ -151,7 +162,7 @@ final class MemorySystem: ObservableObject {
 
         let now = Date()
 
-        let ranked = memories
+        return memories
             .map { memory -> (AppMemory, Double) in
                 let content = memory.content.lowercased()
 
@@ -186,9 +197,6 @@ final class MemorySystem: ObservableObject {
             .sorted { $0.1 > $1.1 }
             .prefix(limit)
             .map(\.0)
-
-        guard !ranked.isEmpty else { return "" }
-        return "### Relevanta minnen\n" + ranked.map { "- [\($0.category.rawValue)] \($0.content)" }.joined(separator: "\n")
     }
 
     /// Markerar ett minne som använt (ökar räknare).
@@ -213,19 +221,31 @@ final class MemorySystem: ObservableObject {
 
     // MARK: - Auto-extraktion (körs efter AI-svar)
     /// Analyserar ett AI-svar och extraherar eventuella nya minnen.
-    /// Skyddas mot race conditions via en seriell Task-kö.
+    /// Skyddas mot race conditions via en seriell Task-kö och en 2-sekunders debounce
+    /// för att förhindra att extraktion triggas vid varje tangentslag.
     func autoExtract(from assistantResponse: String, userMessage: String) async {
         guard StorageService.shared.settings.memoryEnabled else { return }
 
-        // Avbryt eventuell pågående extraktion (undviker race conditions och duplicat)
-        extractionTask?.cancel()
-
-        let task = Task { [weak self] in
+        // Debounce: cancel any pending debounce and restart the 2-second window
+        debounceTask?.cancel()
+        let debounce = Task { [weak self] in
             guard let self else { return }
-            await self.performExtraction(assistantResponse: assistantResponse, userMessage: userMessage)
+            do {
+                try await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds
+            } catch {
+                return // Cancelled – a newer call will take over
+            }
+            // Avbryt eventuell pågående extraktion (undviker race conditions och duplicat)
+            self.extractionTask?.cancel()
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.performExtraction(assistantResponse: assistantResponse, userMessage: userMessage)
+            }
+            self.extractionTask = task
+            await task.value
         }
-        extractionTask = task
-        await task.value
+        debounceTask = debounce
+        await debounce.value
     }
 
     private func performExtraction(assistantResponse: String, userMessage: String) async {
@@ -274,20 +294,13 @@ final class MemorySystem: ObservableObject {
 
     // MARK: - Persistens
     private func save() {
-        if let data = try? JSONEncoder().encode(memories) {
-            UserDefaults.standard.set(data, forKey: storageKey)
-        }
         StorageService.shared.settings.memories = memories
         StorageService.shared.settings.savedContext = StorageService.clampedContext(optimizedContext(limit: 24))
         StorageService.shared.saveSettings()
     }
 
     private func load() {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([AppMemory].self, from: data) {
-            memories = decoded
-        }
-        if memories.isEmpty, !StorageService.shared.settings.memories.isEmpty {
+        if !StorageService.shared.settings.memories.isEmpty {
             memories = StorageService.shared.settings.memories
         }
         if StorageService.shared.settings.savedContext?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {

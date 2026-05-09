@@ -97,8 +97,9 @@ class ElevenLabsService: NSObject, ObservableObject {
 
         isSpeaking = true
         defer {
-            isSpeaking = false
-            // Deactivate audio session and restore for other apps
+            // Deactivate audio session and restore for other apps.
+            // isSpeaking is set to false by the delegate or stopSpeaking() — not here —
+            // to avoid triple state flicker when playback completes normally.
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
 

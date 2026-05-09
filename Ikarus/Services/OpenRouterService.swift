@@ -154,7 +154,7 @@ class OpenRouterService: ObservableObject {
             thinking: thinking,
             stream: true
         )
-        let request = try await makeRequest(body: body)
+        let request = try await makeRequest(body: body, timeoutInterval: 30)
 
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
@@ -258,7 +258,7 @@ class OpenRouterService: ObservableObject {
         return body
     }
 
-    private nonisolated func makeRequest(body: [String: Any], path: String = "/chat/completions") async throws -> URLRequest {
+    private nonisolated func makeRequest(body: [String: Any], path: String = "/chat/completions", timeoutInterval: TimeInterval = 90) async throws -> URLRequest {
         let key = await MainActor.run { apiKey }
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OpenRouterError.missingAPIKey }
         let url = Self.openRouterURL(from: path)!
@@ -268,7 +268,7 @@ class OpenRouterService: ObservableObject {
         request.setValue("https://ikarus.app", forHTTPHeaderField: "HTTP-Referer")
         request.setValue("Ikarus", forHTTPHeaderField: "X-Title")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeoutInterval
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
@@ -305,8 +305,18 @@ struct OpenRouterMessage: Codable {
         self.images = images
     }
     
-    func toDict() -> [String: String] {
-        ["role": role, "content": content]
+    func toDict() -> [String: Any] {
+        guard let images, !images.isEmpty else {
+            return ["role": role, "content": content]
+        }
+        // Multimodal: content is an array of parts
+        var parts: [[String: Any]] = [["type": "text", "text": content]]
+        for image in images {
+            var imagePart: [String: Any] = ["type": image.type ?? "image_url"]
+            imagePart["image_url"] = ["url": image.imageURL.url]
+            parts.append(imagePart)
+        }
+        return ["role": role, "content": parts]
     }
 }
 

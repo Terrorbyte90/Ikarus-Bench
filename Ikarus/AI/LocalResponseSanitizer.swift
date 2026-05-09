@@ -16,45 +16,61 @@ enum LocalResponseSanitizer {
     }
 
     static func clean(_ text: String) -> String {
+        // --- Step 1: strip paired and dangling <think>…</think> blocks ---
         var output = text
-
         while let start = output.range(of: "<think>", options: .caseInsensitive),
               let end = output.range(of: "</think>", options: .caseInsensitive, range: start.upperBound..<output.endIndex) {
             output.removeSubrange(start.lowerBound..<end.upperBound)
         }
-
         if let danglingThink = output.range(of: "<think>", options: .caseInsensitive) {
             output.removeSubrange(danglingThink.lowerBound..<output.endIndex)
         }
 
-        let stopMarkers = [
-            "<|im_end|>",
-            "<|endoftext|>",
-            "<|im_start|>",
-            "User:",
-            "\nUser:",
-            "user:",
-            "\nuser:",
-            "Human:",
-            "\nHuman:",
-            "human:",
-            "\nhuman:",
-            "Assistant:",
-            "\nAssistant:",
-            "assistant:",
-            "\nassistant:"
-        ]
+        // --- Step 2: single-pass stop-marker search ---
+        // Hard stop-markers: any occurrence terminates the response.
+        let hardMarkers = ["<|im_end|>", "<|endoftext|>", "<|im_start|>"]
 
-        for marker in stopMarkers {
-            if let range = output.range(of: marker) {
-                output.removeSubrange(range.lowerBound..<output.endIndex)
+        // Soft (role) stop-markers: only clip when the marker appears at the
+        // beginning of a new line and looks like a genuine role prefix, i.e.
+        //   \n<Role>: <non-empty text>
+        // This avoids cutting off valid content that merely *mentions* "User:"
+        // mid-sentence (e.g. "The User: A or User: B pattern is common in…").
+        //
+        // Pattern: newline, optional spaces, role word (case-insensitive),
+        //          colon, at least one space or printable char.
+        let rolePattern = try? NSRegularExpression(
+            pattern: #"\n[ \t]*(User|Human|Assistant|user|human|assistant)[ \t]*:[ \t]*\S"#
+        )
+
+        var cutIndex = output.endIndex
+
+        // Check hard markers first.
+        for marker in hardMarkers {
+            if let r = output.range(of: marker, options: .caseInsensitive) {
+                if r.lowerBound < cutIndex { cutIndex = r.lowerBound }
             }
         }
 
-        return output
+        // Check soft role markers.
+        if let regex = rolePattern {
+            let nsRange = NSRange(output.startIndex..., in: output)
+            if let match = regex.firstMatch(in: output, range: nsRange),
+               let swiftRange = Range(match.range, in: output) {
+                // Clip at the newline that precedes the role prefix.
+                if swiftRange.lowerBound < cutIndex { cutIndex = swiftRange.lowerBound }
+            }
+        }
+
+        if cutIndex < output.endIndex {
+            output = String(output[..<cutIndex])
+        }
+
+        // Remove any residual bare tags (from partially-stripped think blocks).
+        output = output
             .replacingOccurrences(of: "<think>", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "</think>", with: "", options: .caseInsensitive)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func thinkingSteps(from text: String) -> [Message.ThinkingStep] {

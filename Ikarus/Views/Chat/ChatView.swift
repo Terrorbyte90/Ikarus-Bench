@@ -242,14 +242,28 @@ struct ChatView: View {
 
             Spacer()
 
-            HStack(spacing: 4) {
-                modeButton(.chat, icon: "sparkles", label: "Chatt")
-                modeButton(.code, icon: "rectangle.connected.to.line.below", label: "Kod")
-                modeButton(.media, icon: "photo.on.rectangle.angled", label: "Media")
+            VStack(spacing: 3) {
+                HStack(spacing: 4) {
+                    modeButton(.chat, icon: "sparkles", label: "Chatt")
+                    modeButton(.code, icon: "rectangle.connected.to.line.below", label: "Kod")
+                    modeButton(.media, icon: "photo.on.rectangle.angled", label: "Media")
+                }
+                .padding(4)
+                .background(Color(hex: "F0F0F0"))
+                .clipShape(Capsule())
+
+                if storageService.settings.incognitoMode {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("Inkognito")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundColor(Color(hex: "5E5CE6"))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    .accessibilityLabel("Inkognitoläge aktivt — konversationen sparas inte")
+                }
             }
-            .padding(4)
-            .background(Color(hex: "F0F0F0"))
-            .clipShape(Capsule())
 
             Spacer()
 
@@ -322,11 +336,60 @@ struct ChatView: View {
 
     // MARK: - Prompt Chips (snabbförslag)
 
+    /// Rotating prompt chip groups with context-aware variations.
+    /// Core sets rotate by hour; coding-focused when messages suggest code context.
+    private static let promptChipSets: [[String]] = [
+        [
+            "Vad är SwiftUI?",
+            "Förklara skillnaden mellan struct och class",
+            "Skriv en enkel HTTP-förfrågan i Swift"
+        ],
+        [
+            "Hur fungerar async/await i Swift?",
+            "Förklara @StateObject vs @ObservedObject",
+            "Vad är skillnaden mellan value types och reference types?"
+        ],
+        [
+            "Hur optimerar jag en SwiftUI-vy?",
+            "Förklara Combine-ramverket med ett exempel",
+            "Vad är Actor i Swift Concurrency?"
+        ],
+        [
+            "Hur hanterar jag fel i Swift?",
+            "Skriv ett enkelt Unit-test i Swift",
+            "Förklara dependency injection med ett iOS-exempel"
+        ],
+        [
+            "Vad är skillnaden mellan map, flatMap och compactMap?",
+            "Hur fungerar generics i Swift?",
+            "Förklara property wrappers med ett praktiskt exempel"
+        ]
+    ]
+
+    /// Context-aware prompt chips — varies based on messages and conversation history
+    private var activePromptChips: [String] {
+        // Base: rotate by hour for natural variation
+        let hour = Calendar.current.component(.hour, from: Date())
+        let baseIndex = hour % Self.promptChipSets.count
+        var chips = Self.promptChipSets[baseIndex]
+
+        // Context-aware: if conversation has code content, suggest code-related chips
+        if messages.contains(where: { msg in msg.content.lowercased().contains("swift") || msg.content.lowercased().contains("struct") || msg.content.lowercased().contains("func") }) {
+            chips = [
+                "Refaktorera denna kod för klarhet",
+                "Förklara denna Swift-feature",
+                "Skriv ett test för denna funktion"
+            ]
+        }
+
+        return chips
+    }
+
     private var promptChips: some View {
         VStack(spacing: 10) {
-            promptChip("Vad är SwiftUI?")
-            promptChip("Förklara skillnaden mellan struct och class")
-            promptChip("Skriv en enkel HTTP-förfrågan i Swift")
+            ForEach(activePromptChips, id: \.self) { text in
+                promptChip(text)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
@@ -424,6 +487,9 @@ struct ChatView: View {
         hideKeyboard()
 
         let model = selectedModel
+        // Capture latestUserMessageId BEFORE launching the detached task to avoid a race
+        // where the value could be updated by a concurrent sendMessage call.
+        let capturedLatestUserMessageId = latestUserMessageId
 
         // Show thought 1 immediately via quick sync labels
         let quickLabels = PromptIntelligence.quickThinkingLabels(for: userInput)
@@ -478,7 +544,6 @@ struct ChatView: View {
             }
 
             let modelInput = Self.promptWithAttachmentContext(enhancedPrompt, attachments: outgoingAttachments)
-            let capturedLatestUserMessageId = await MainActor.run { self.latestUserMessageId }
             let remoteMessages = await MainActor.run {
                 [OpenRouterMessage(role: "system", content: systemPrompt)]
                 + self.compactChatHistory(
@@ -1088,6 +1153,9 @@ private struct IkarusProTitle: View {
             withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
                 shimmer = true
             }
+        }
+        .onDisappear {
+            shimmer = false
         }
     }
 

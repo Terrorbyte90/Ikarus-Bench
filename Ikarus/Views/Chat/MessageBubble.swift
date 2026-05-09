@@ -6,7 +6,11 @@ struct MessageBubble: View {
     let message: Message
     @State private var showAttachmentList = false
     @State private var copiedMessage = false
-    @State private var copiedCode = false
+    @State private var copiedMessageTimer: Task<Void, Never>? = nil
+    @State private var copiedCodeIndex: Int? = nil
+    @State private var copiedCodeTimer: Task<Void, Never>? = nil
+    @State private var parsedParts: [ContentPart] = []
+    @State private var parsedContent_lastInput: String = ""
 
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
@@ -87,8 +91,7 @@ struct MessageBubble: View {
                                 .buttonStyle(.plain)
 
                                 Button {
-                                    copyToPasteboard(message.content)
-                                    copiedMessage = true
+                                    copyMessage()
                                 } label: {
                                     Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
                                         .font(.system(size: 12, weight: .medium))
@@ -123,19 +126,49 @@ struct MessageBubble: View {
     }
 
     // MARK: - Content View
-    /// Renders content with full markdown support
+    /// Renders content with full markdown support. Uses cached parsed parts.
     @ViewBuilder
     private func contentView(for content: String) -> some View {
+        let parts = content == parsedContent_lastInput ? parsedParts : parseContent(content)
+        // Compute a running code-block index so each block gets a unique ID
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(parseContent(content).enumerated()), id: \.offset) { _, part in
-                switch part {
-                case .text(let t):
-                    ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
-                        markdownBlock(block)
-                    }
-                case .code(let code, let lang):
-                    codeBlock(code, language: lang)
+            contentParts(parts)
+        }
+        .onChange(of: content) { newContent in
+            parsedContent_lastInput = newContent
+            parsedParts = parseContent(newContent)
+        }
+        .onAppear {
+            if parsedContent_lastInput != content {
+                parsedContent_lastInput = content
+                parsedParts = parseContent(content)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func contentParts(_ parts: [ContentPart]) -> some View {
+        // Track code block index via enumeration
+        let indexed: [(Int, ContentPart)] = {
+            var codeIdx = 0
+            return parts.map { part -> (Int, ContentPart) in
+                if case .code = part {
+                    let idx = codeIdx
+                    codeIdx += 1
+                    return (idx, part)
                 }
+                return (-1, part)
+            }
+        }()
+        ForEach(Array(indexed.enumerated()), id: \.offset) { _, pair in
+            let (codeIdx, part) = pair
+            switch part {
+            case .text(let t):
+                ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
+                    markdownBlock(block)
+                }
+            case .code(let code, let lang):
+                codeBlock(code, language: lang, index: codeIdx)
             }
         }
     }
@@ -355,8 +388,9 @@ struct MessageBubble: View {
     }
 
     // MARK: - Code Block (Premium styling)
-    private func codeBlock(_ code: String, language: String?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func codeBlock(_ code: String, language: String?, index: Int) -> some View {
+        let isCopied = copiedCodeIndex == index
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.left.forwardslash.chevron.right")
@@ -369,11 +403,16 @@ struct MessageBubble: View {
                 Spacer()
                 Button {
                     copyToPasteboard(code)
-                    copiedCode = true
+                    copiedCodeIndex = index
+                    copiedCodeTimer?.cancel()
+                    copiedCodeTimer = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        if !Task.isCancelled && copiedCodeIndex == index { copiedCodeIndex = nil }
+                    }
                 } label: {
-                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: copiedCode ? .semibold : .regular))
-                        .foregroundColor(copiedCode ? teal : textMuted)
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: isCopied ? .semibold : .regular))
+                        .foregroundColor(isCopied ? teal : textMuted)
                 }
                 .buttonStyle(.plain)
             }
@@ -491,11 +530,17 @@ struct MessageBubble: View {
     private func copyToPasteboard(_ value: String) {
         UIPasteboard.general.string = value
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
 
-        Task { @MainActor in
+    private func copyMessage() {
+        copyToPasteboard(message.content)
+        copiedMessage = true
+        copiedMessageTimer?.cancel()
+        copiedMessageTimer = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            copiedMessage = false
-            copiedCode = false
+            if !Task.isCancelled {
+                copiedMessage = false
+            }
         }
     }
 
@@ -507,6 +552,19 @@ struct MessageBubble: View {
         }
 
         let controller = UIActivityViewController(activityItems: [message.content], applicationActivities: nil)
+
+        // iPad requires a source view/rect to anchor the popover, otherwise it crashes.
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = root.view
+            popover.sourceRect = CGRect(
+                x: root.view.bounds.midX,
+                y: root.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = []
+        }
+
         root.present(controller, animated: true)
     }
 }

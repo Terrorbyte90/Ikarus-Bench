@@ -6,16 +6,16 @@ import Foundation
 
 @MainActor
 final class LlamaBridge {
-    static let shared = LlamaBridge()
-    
+    // TODO: `static let shared` was removed — callers should inject or own their
+    // own LlamaBridge instances so that multiple sessions can coexist without
+    // sharing hidden state.  If you need a single global bridge, own it at the
+    // call-site (e.g. in LocalModelSession) rather than here.
+
     private var bridge: LlamaCppBridge?
     private var isModelLoaded = false
-    
-    // Current generation state
-    private var tokenBuffer: String = ""
-    
+
     // MARK: — Model Management
-    
+
     func loadModel(at url: URL, contextSize: UInt32? = nil) async throws {
         guard !isModelLoaded else {
             print("[LlamaBridge] Model already loaded")
@@ -37,11 +37,10 @@ final class LlamaBridge {
     
     func unloadModel() {
         guard isModelLoaded else { return }
-        
+
         cancelGeneration()
         bridge = nil
         isModelLoaded = false
-        tokenBuffer = ""
         print("[LlamaBridge] Model unloaded")
     }
     
@@ -60,8 +59,6 @@ final class LlamaBridge {
             throw LlamaError.modelNotLoaded
         }
         
-        tokenBuffer = ""
-        
         var nsError: NSError?
         let result = bridge.generate(
             withPrompt: prompt,
@@ -70,7 +67,6 @@ final class LlamaBridge {
             topP: topP,
             onToken: { token in
                 if let t = token {
-                    self.tokenBuffer += t
                     onToken(t)
                 }
             },

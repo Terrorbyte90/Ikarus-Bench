@@ -59,7 +59,9 @@ struct CodeView: View {
     @State private var queuedPrompts: [String] = []
     @State private var lastBuildRefresh: Date = .distantPast
     @State private var isBuildTriggering: Bool = false
+    @State private var showClearConfirmation: Bool = false
     @FocusState private var inputFocused: Bool
+    @State private var suggestedTemplates: [PromptTemplate] = []
 
     // Kontext-cache: nyckel = "owner/repo:branch", värde = (datum, kontext-string)
     @State private var contextCache: [String: (date: Date, context: String)] = [:]
@@ -118,15 +120,9 @@ struct CodeView: View {
                     }
 
                     // Smart Prompt Templates when input is focused
-                    if inputFocused {
-                        let suggested = promptTemplateService.suggestTemplates(
-                            for: contextManager.currentContext?.lastChangedFiles.first,
-                            agentType: agentType(for: selectedAgent, prompt: "")
-                        )
-                        if !suggested.isEmpty {
-                            SmartPromptTemplates(templates: suggested) { prompt in
-                                inputText = prompt
-                            }
+                    if inputFocused && !suggestedTemplates.isEmpty {
+                        SmartPromptTemplates(templates: suggestedTemplates) { prompt in
+                            inputText = prompt
                         }
                     }
 
@@ -235,6 +231,14 @@ struct CodeView: View {
                 }
             }
         }
+        .alert("Rensa konversation?", isPresented: $showClearConfirmation) {
+            Button("Avbryt", role: .cancel) { }
+            Button("Rensa", role: .destructive) {
+                clearConversation()
+            }
+        } message: {
+            Text("Alla meddelanden i denna konversation tas bort. Detta kan inte ångras.")
+        }
         .onAppear {
             selectedModel = AIModel.model(by: storage.settings.codeModelId) ?? AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
 
@@ -269,6 +273,13 @@ struct CodeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
             updateKeyboardFrame(notification, forceHidden: true)
+        }
+        .onChange(of: inputFocused) { _, focused in
+            guard focused else { suggestedTemplates = []; return }
+            suggestedTemplates = promptTemplateService.suggestTemplates(
+                for: contextManager.currentContext?.lastChangedFiles.first,
+                agentType: agentType(for: selectedAgent, prompt: "")
+            )
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
     }
@@ -380,6 +391,23 @@ struct CodeView: View {
             }
             .accessibilityLabel("Exportera konversation")
 
+            // Clear conversation button with confirmation (intelligence layer UI enhancement)
+            Button {
+                // Show confirmation alert before clearing
+                if !messages.isEmpty {
+                    showClearConfirmation = true
+                }
+            } label: {
+                Image(systemName: "trash.circle")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(!messages.isEmpty ? CodeTokens.errorRed : textFaint)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white)
+                    .clipShape(Circle())
+            }
+            .disabled(messages.isEmpty)
+            .accessibilityLabel("Rensa konversation")
+
             // Build status-knapp med tooltip (bug #16)
             Button {
                 handleBuildStatusTap()
@@ -467,12 +495,8 @@ struct CodeView: View {
                     dismissKeyboard()
                 }
             )
-            .onChange(of: messages.count) { _, _ in
-                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            // Trigga scroll vid streaming-uppdateringar. Vi jämför content-längd istället för
-            // hela strängen för att undvika dyr string-equality vid stora svar.
-            .onChange(of: messages.last?.content.count ?? 0) { _, _ in
+            // Unified scroll handling: both count and streaming-content changes trigger scroll
+            .onChange(of: (messages.count, messages.last?.content.count ?? 0)) { _, _ in
                 withAnimation(.linear(duration: 0.12)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
@@ -633,6 +657,15 @@ struct CodeView: View {
 
         queuedPrompts.append(prompt)
         processNextQueuedPrompt()
+    }
+
+    /// Clears conversation and thread with confirmation.
+    private func clearConversation() {
+        messages = []
+        queuedPrompts = []
+        currentThread = nil
+        inputText = ""
+        dismissKeyboard()
     }
 
     // MARK: - Gesture Controls: Swipe to switch agents
@@ -958,7 +991,7 @@ struct CodeView: View {
         """
     }
 
-    // Opt #10: Utökad historik — 12 meddelanden (6 rundor) istället för 8
+    // Opt #10: Utökad historik — 12 meddelanden (6 rundor), capped at ~6000 tokens (~24k chars)
     private func recentCodeMessages(excludingLastAssistant: Bool, excludingLatestUser: Bool = false) -> [OpenRouterMessage] {
         var history = messages
         // Ta bort det sista assistant-meddelandet om det är tomt ELLER pågår streaming (delvis innehåll)
@@ -970,10 +1003,26 @@ struct CodeView: View {
             history.removeLast()
         }
 
-        return history
+        var result: [OpenRouterMessage] = []
+        var totalChars = 0
+        let maxChars = 24_000 // ~6000 tokens at 4 chars/token
+
+        // Build from end backwards, respecting history window size and token cap
+        for msg in history
             .filter { $0.role == .user || $0.role == .assistant }
             .suffix(CodeTokens.historyWindowSize)
-            .map { OpenRouterMessage(role: $0.role.rawValue, content: $0.content) }
+            .reversed() {
+            let msgChars = msg.content.count
+            if totalChars + msgChars <= maxChars {
+                result.insert(OpenRouterMessage(role: msg.role.rawValue, content: msg.content), at: 0)
+                totalChars += msgChars
+            } else {
+                // Token budget exceeded — truncate remaining messages
+                break
+            }
+        }
+
+        return result
     }
 
     // MARK: - Context Building (uppdelat i hjälpfunktioner, bug #29)
@@ -1529,6 +1578,9 @@ private struct CodeProTitle: View {
             withAnimation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true)) {
                 shimmer = true
             }
+        }
+        .onDisappear {
+            shimmer = false
         }
     }
 

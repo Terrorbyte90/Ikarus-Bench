@@ -19,9 +19,18 @@ class LocalModelService: ObservableObject {
         lastError = nil
 
         if canonicalModelId == "apple-on-device" {
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            loadedModelId = canonicalModelId
-            isModelLoaded = true
+            // Verify that the Apple Foundation Model is actually available before
+            // marking the service as loaded.  A bare sleep + flag-set is a race:
+            // the model may not be ready, and callers would silently receive errors.
+            do {
+                try await AppleOnDeviceModelService.generateResponse(prompt: "ping")
+                loadedModelId = canonicalModelId
+                isModelLoaded = true
+            } catch {
+                isModelLoaded = false
+                lastError = error.localizedDescription
+                print("[LocalModelService] apple-on-device unavailable: \(error.localizedDescription)")
+            }
             isLoading = false
             return
         }
@@ -142,25 +151,32 @@ class LocalModelService: ObservableObject {
         do {
             let formattedPrompt = qwenFormattedPrompt(prompt)
             let effectiveMaxTokens = effectiveMaxTokens(for: prompt, requested: maxTokens)
-            let lock = NSLock()
-            var rawOutput = ""
-            var lastEmit = Date.distantPast
+
+            // Use an actor instead of NSLock to avoid blocking the calling thread
+            // while the token callback races with the generate loop.
+            actor TokenAccumulator {
+                var rawOutput = ""
+                var lastEmit = Date.distantPast
+
+                func append(_ token: String) -> (snapshot: String, shouldEmit: Bool) {
+                    rawOutput += token
+                    let now = Date()
+                    let shouldEmit = now.timeIntervalSince(lastEmit) > 0.08 || token.contains("\n")
+                    if shouldEmit { lastEmit = now }
+                    return (rawOutput, shouldEmit)
+                }
+            }
+            let accumulator = TokenAccumulator()
 
             let response = try await session.generate(
                 prompt: formattedPrompt,
                 config: qwenSamplingConfig(modelId: modelId, maxTokens: effectiveMaxTokens),
                 onToken: { token in
-                    lock.lock()
-                    rawOutput += token
-                    let snapshot = rawOutput
-                    let shouldEmit = Date().timeIntervalSince(lastEmit) > 0.08 || token.contains("\n")
-                    if shouldEmit { lastEmit = Date() }
-                    lock.unlock()
-
-                    guard shouldEmit else { return }
-                    let parsed = LocalResponseSanitizer.parse(snapshot)
-                    Task { @MainActor in
-                        onUpdate(parsed)
+                    Task {
+                        let (snapshot, shouldEmit) = await accumulator.append(token)
+                        guard shouldEmit else { return }
+                        let parsed = LocalResponseSanitizer.parse(snapshot)
+                        await MainActor.run { onUpdate(parsed) }
                     }
                 }
             )
@@ -240,9 +256,16 @@ class LocalModelService: ObservableObject {
         for file in files {
             let ext = (file as NSString).pathExtension
             let language = languageForExtension(ext)
+            let fileSize: Int
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: file),
+               let sizeValue = attrs[.size] as? NSNumber {
+                fileSize = sizeValue.intValue
+            } else {
+                fileSize = 0
+            }
             snapshot.files.append(RepoSnapshot.RepoFileMeta(
                 path: file,
-                size: Int.random(in: 100...10000),
+                size: fileSize,
                 language: language
             ))
         }

@@ -41,14 +41,32 @@ final class PromptIntelligence: ObservableObject {
     // MARK: - Statisk prompt-förbättring med adaptiv timeout
     /// Förbättrar en prompt med en adaptiv timeout.
     /// Om gpt-oss-120b svarar snabbt (t.ex. 500ms) returneras svaret direkt utan att vänta på timeout.
+    /// Klassificerar prompten först (non-isolated classify via PromptIntelligence instance) och använder klassificeringen för att styra förbättringen.
     nonisolated static func enhancePrompt(_ rawPrompt: String, context: String = "") async -> String {
         guard rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines).count > 10,
               await OpenRouterService.shared.isConfigured else { return rawPrompt }
+
+        // Klassificera prompten för att informera enhancements
+        let category = await MainActor.run { PromptIntelligence().classify(rawPrompt) }
+        let categoryHint: String
+        switch category {
+        case .code:
+            categoryHint = "Prompten handlar om kod. Lägg till teknisk precision: språk, ramverk, filnamn om relevant."
+        case .memory:
+            categoryHint = "Prompten rör minne eller sparad information. Förtydliga vad som ska sparas eller sökas."
+        case .news:
+            categoryHint = "Prompten rör nyheter eller artiklar. Förtydliga ämne, tidsperiod och källpreferens."
+        case .conversational:
+            categoryHint = "Prompten är konversationell. Håll tonen naturlig och undvik överkomplicering."
+        case .analytical:
+            categoryHint = "Prompten kräver analys. Förtydliga vad som ska analyseras och vilket djup som önskas."
+        }
 
         let contextBlock = context.isEmpty ? "" : "\n\nRelevant sparad kontext:\n\(context.prefix(1500))"
         let prompt = """
         Förbättra användarens prompt så att den blir tydligare för modellen, utan att ändra intentionen eller lägga till fakta.
         Behåll användarens språk. Returnera endast den förbättrade prompten, ingen förklaring.
+        Kategori-ledtråd: \(categoryHint)
         \(contextBlock)
 
         Prompt:
@@ -79,6 +97,8 @@ final class PromptIntelligence: ObservableObject {
     // MARK: - Thinking labels
     nonisolated static func thinkingLabels(for rawPrompt: String) async -> [String] {
         let fallback = quickThinkingLabels(for: rawPrompt)
+        // Skip API call for very short prompts — not enough signal for meaningful labels
+        guard rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20 else { return fallback }
         guard await OpenRouterService.shared.isConfigured else { return fallback }
 
         let prompt = """

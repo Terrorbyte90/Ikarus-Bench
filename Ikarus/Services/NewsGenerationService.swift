@@ -13,6 +13,13 @@ class NewsGenerationService: ObservableObject {
     private var discoveryModelId: String {
         StorageService.shared.settings.discoveryModelId ?? "qwen1.7b"
     }
+    
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "sv_SE")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
 
     // MARK: - Persistence
     private static let persistKey = "ikarus.cachedDiscoveryArticles"
@@ -54,6 +61,24 @@ class NewsGenerationService: ObservableObject {
         }
     }
     
+    /// Returns the appropriate `days` window for a given news category.
+    private static func tavilyDays(for category: String) -> Int {
+        switch category.lowercased() {
+        case "tech & science":
+            return 3
+        case "business":
+            return 3
+        case "sports":
+            return 2
+        case "entertainment", "arts & culture":
+            return 5
+        case "lifestyle":
+            return 7
+        default:
+            return 7
+        }
+    }
+
     func generateNews(category: String, forceRefresh: Bool = false) async {
         let cacheKey = "\(category.lowercased())::\(discoveryModelId)"
         if !forceRefresh,
@@ -65,43 +90,59 @@ class NewsGenerationService: ObservableObject {
 
         isGenerating = true
         lastError = nil
-        
+
         do {
-            let tavilyResponse = try await TavilyService.shared.searchNewsResponse(
-                query: category,
-                category: category
+            let days = NewsGenerationService.tavilyDays(for: category)
+            let fullQuery = NewsGenerationService.tavilyQuery(category: category)
+            let tavilyResponse = try await TavilyService.shared.search(
+                query: fullQuery,
+                maxResults: 10,
+                topic: "news",
+                days: days
             )
             let tavilyResults = tavilyResponse.results
                 .filter { !$0.bestContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .uniquedByURL()
-            
-            var newArticles: [NewsArticle] = []
-            
-            for (index, result) in tavilyResults.prefix(5).enumerated() {
-                let prompt = articlePrompt(for: result, category: category)
-                let generated = await generateArticleText(prompt: prompt, modelId: discoveryModelId)
-                let parsed = parseGeneratedArticle(generated, fallbackTitle: result.title, fallbackIngress: result.content)
-                let fallback = fallbackArticle(for: result, category: category)
-                let finalTitle = cleanedTitle(parsed.title.isEmpty ? fallback.title : parsed.title)
-                let finalIngress = compactIngress(parsed.ingress.isEmpty ? fallback.ingress : parsed.ingress)
-                let finalContent = normalizedArticleContent(parsed.content.isEmpty ? fallback.content : parsed.content, fallback: fallback.content)
-                
-                let article = NewsArticle(
-                    title: finalTitle,
-                    ingress: finalIngress,
-                    content: finalContent,
-                    imageUrl: bestImageURL(for: result, responseImages: tavilyResponse.images, index: index),
-                    timestamp: date(from: result.publishedDate) ?? Date(),
-                    category: category,
-                    sources: [NewsArticle.NewsSource(name: result.title, url: result.url)]
-                )
-                newArticles.append(article)
+
+            let topResults = Array(tavilyResults.prefix(5))
+            let modelId = discoveryModelId
+
+            // Generate all articles in parallel
+            let generatedArticles: [NewsArticle?] = await withTaskGroup(of: (Int, NewsArticle?).self) { group in
+                for (index, result) in topResults.enumerated() {
+                    group.addTask {
+                        let prompt = self.articlePrompt(for: result, category: category)
+                        let generated = await self.generateArticleText(prompt: prompt, modelId: modelId)
+                        let parsed = self.parseGeneratedArticle(generated, fallbackTitle: result.title, fallbackIngress: result.content)
+                        let fallback = self.fallbackArticle(for: result, category: category)
+                        let finalTitle = self.cleanedTitle(parsed.title.isEmpty ? fallback.title : parsed.title)
+                        let finalIngress = self.compactIngress(parsed.ingress.isEmpty ? fallback.ingress : parsed.ingress)
+                        let finalContent = self.normalizedArticleContent(parsed.content.isEmpty ? fallback.content : parsed.content, fallback: fallback.content)
+                        let article = NewsArticle(
+                            title: finalTitle,
+                            ingress: finalIngress,
+                            content: finalContent,
+                            imageUrl: self.bestImageURL(for: result, responseImages: tavilyResponse.images, index: index),
+                            timestamp: self.date(from: result.publishedDate) ?? Date(),
+                            category: category,
+                            sources: [NewsArticle.NewsSource(name: result.title, url: result.url)]
+                        )
+                        return (index, article)
+                    }
+                }
+                // Collect results preserving original order
+                var indexed: [(Int, NewsArticle?)] = []
+                for await item in group { indexed.append(item) }
+                indexed.sort { $0.0 < $1.0 }
+                return indexed.map(\.1)
             }
+
+            let newArticles = generatedArticles.compactMap { $0 }
 
             if newArticles.isEmpty {
                 lastError = "Tavily hittade inga användbara nyheter för \(category)."
             }
-            
+
             categoryCache[cacheKey] = (Date(), newArticles)
             let merged = mergeArticles(newArticles)
             articles = merged
@@ -306,10 +347,7 @@ class NewsGenerationService: ObservableObject {
         guard let value else { return nil }
         let iso = ISO8601DateFormatter()
         if let date = iso.date(from: value) { return date }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "sv_SE")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: value)
+        return Self.dateFormatter.date(from: value)
     }
 }
 

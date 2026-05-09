@@ -1,28 +1,28 @@
 import Foundation
 
 // MARK: - AgentPreferences
-struct AgentPreferences {
+struct AgentPreferences: Codable {
     var verbosity: VerbosityLevel = .balanced // How detailed responses should be
     var responseStyle: ResponseStyle = .technical // Code-focused vs conversational
     var explorationDepth: ExplorationDepth = .moderate // How deeply to analyze
     var preferredAgents: [AgentType] = [] // User's preferred agent types
     var avoidedPatterns: [String] = [] // Code patterns user dislikes
 
-    enum VerbosityLevel: String {
+    enum VerbosityLevel: String, Codable {
         case concise, balanced, detailed
     }
 
-    enum ResponseStyle: String {
+    enum ResponseStyle: String, Codable {
         case technical, conversational, minimal
     }
 
-    enum ExplorationDepth: String {
+    enum ExplorationDepth: String, Codable {
         case shallow, moderate, deep
     }
 }
 
 // MARK: - AgentMetrics
-struct AgentMetrics {
+struct AgentMetrics: Codable {
     let agentType: AgentType
     var successCount: Int = 0 // Tasks completed successfully
     var rejectionCount: Int = 0 // User rejected response
@@ -45,7 +45,7 @@ struct AgentMetrics {
 }
 
 // MARK: - LearningPattern
-struct LearningPattern {
+struct LearningPattern: Codable {
     let pattern: String // What behavior was learned
     let context: String // When/where it applies
     let effectiveness: Double // How effective (0.0-1.0)
@@ -70,15 +70,64 @@ final class AdaptiveAgentPersonality: ObservableObject {
     private let maxPatterns = 50
     private var sessionFeedback: [(AgentType, ConversationMessage.UserFeedback)] = []
 
-    private init() {
-        initializeMetrics()
+    // MARK: - Persistence keys
+    private enum PersistenceKey {
+        static let agentMetrics    = "ikarus.adaptivePersonality.agentMetrics"
+        static let userPreferences = "ikarus.adaptivePersonality.userPreferences"
+        static let learnedPatterns = "ikarus.adaptivePersonality.learnedPatterns"
+        static let agentPersonality = "ikarus.adaptivePersonality.agentPersonality"
     }
 
-    // MARK: - Initialize metrics for all agent types
-    private func initializeMetrics() {
-        for agent in AgentType.allCases {
+    private init() {
+        loadPersistedState()
+        // Fill in any AgentType that wasn't present in the persisted data
+        for agent in AgentType.allCases where agentMetrics[agent] == nil {
             agentMetrics[agent] = AgentMetrics(agentType: agent)
         }
+    }
+
+    // MARK: - Persistence: load
+    private func loadPersistedState() {
+        let defaults = UserDefaults.standard
+
+        if let data = defaults.data(forKey: PersistenceKey.agentMetrics),
+           let decoded = try? JSONDecoder().decode([AgentType: AgentMetrics].self, from: data) {
+            agentMetrics = decoded
+        } else {
+            for agent in AgentType.allCases {
+                agentMetrics[agent] = AgentMetrics(agentType: agent)
+            }
+        }
+
+        if let data = defaults.data(forKey: PersistenceKey.userPreferences),
+           let decoded = try? JSONDecoder().decode(AgentPreferences.self, from: data) {
+            userPreferences = decoded
+        }
+
+        if let data = defaults.data(forKey: PersistenceKey.learnedPatterns),
+           let decoded = try? JSONDecoder().decode([LearningPattern].self, from: data) {
+            learnedPatterns = decoded
+        }
+
+        if let saved = defaults.string(forKey: PersistenceKey.agentPersonality) {
+            agentPersonality = saved
+        }
+    }
+
+    // MARK: - Persistence: save
+    private func savePersistedState() {
+        let defaults = UserDefaults.standard
+
+        if let data = try? JSONEncoder().encode(agentMetrics) {
+            defaults.set(data, forKey: PersistenceKey.agentMetrics)
+        }
+        if let data = try? JSONEncoder().encode(userPreferences) {
+            defaults.set(data, forKey: PersistenceKey.userPreferences)
+        }
+        if let data = try? JSONEncoder().encode(learnedPatterns) {
+            defaults.set(data, forKey: PersistenceKey.learnedPatterns)
+        }
+        defaults.set(agentPersonality, forKey: PersistenceKey.agentPersonality)
     }
 
     // MARK: - Record agent performance
@@ -116,6 +165,7 @@ final class AdaptiveAgentPersonality: ObservableObject {
         agentMetrics[agent] = metrics
         sessionFeedback.append((agent, feedback))
         updatePersonality()
+        savePersistedState()
     }
 
     // MARK: - Learn from user refinements
@@ -137,6 +187,7 @@ final class AdaptiveAgentPersonality: ObservableObject {
             learnedPatterns.sort { $0.learnedAt > $1.learnedAt }
             learnedPatterns = Array(learnedPatterns.prefix(maxPatterns))
         }
+        savePersistedState()
     }
 
     // MARK: - Suggest best agent based on learned patterns
@@ -170,19 +221,33 @@ final class AdaptiveAgentPersonality: ObservableObject {
         return agentScores.max(by: { $0.value < $1.value })?.key ?? .coder
     }
 
-    // MARK: - Context-aware agent selection
+    // MARK: - Context-aware agent selection (Swedish keywords for adaptive routing)
     private func contextMatchesAgent(_ context: String, agent: AgentType) -> Bool {
         let lower = context.lowercased()
 
         switch agent {
         case .coder:
-            return lower.contains("implement") || lower.contains("code") || lower.contains("function")
+            return lower.contains("implement") || lower.contains("implementera")
+                || lower.contains("code") || lower.contains("kod") || lower.contains("koda")
+                || lower.contains("function") || lower.contains("funktion")
+                || lower.contains("skriv") || lower.contains("write")
+                || lower.contains("skapa") || lower.contains("create")
         case .architect:
-            return lower.contains("structure") || lower.contains("design") || lower.contains("architecture")
+            return lower.contains("structure") || lower.contains("struktur")
+                || lower.contains("design") || lower.contains("architecture") || lower.contains("arkitektur")
+                || lower.contains("mönster") || lower.contains("pattern")
+                || lower.contains("modul") || lower.contains("module")
         case .debug:
-            return lower.contains("fix") || lower.contains("bug") || lower.contains("error") || lower.contains("debug")
+            return lower.contains("fix") || lower.contains("fixa")
+                || lower.contains("bug") || lower.contains("buggar")
+                || lower.contains("error") || lower.contains("fel")
+                || lower.contains("debug") || lower.contains("debugga")
+                || lower.contains("crash") || lower.contains("kraschar")
+                || lower.contains("hjälp") || lower.contains("help")
         case .plan:
-            return lower.contains("plan") || lower.contains("outline") || lower.contains("steps")
+            return lower.contains("plan") || lower.contains("planera")
+                || lower.contains("outline") || lower.contains("steps") || lower.contains("steg")
+                || lower.contains("roadmap") || lower.contains("checklista")
         case .chat, .auto:
             return true // Generic agents match any context
         }
@@ -225,6 +290,7 @@ final class AdaptiveAgentPersonality: ObservableObject {
         } else if avgRefinementCount == 0 {
             userPreferences.verbosity = .detailed // No refinements = satisfaction with detail
         }
+        savePersistedState()
     }
 
     // MARK: - Update personality description
@@ -244,6 +310,8 @@ final class AdaptiveAgentPersonality: ObservableObject {
         }
 
         agentPersonality = personality
+        // Note: caller (recordAgentResponse) calls savePersistedState after updatePersonality,
+        // so no extra save is needed here.
     }
 
     // MARK: - Get agent recommendation with explanation

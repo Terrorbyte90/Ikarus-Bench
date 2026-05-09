@@ -23,7 +23,7 @@ enum LocalModelFileResolver {
         }
 
         throw LlamaError.modelNotFound(
-            "Model '\(candidateNames.first ?? "model")' saknas i app-bundle eller är korrupt."
+            "Model '\(modelId)' (kandidatfil: \(candidateNames.first ?? "okänd")) saknas i app-bundle eller är korrupt."
         )
     }
 
@@ -34,7 +34,13 @@ enum LocalModelFileResolver {
         case "qwen1.7b", "qwen3-1.7b-local":
             return ["Qwen3-1.7B-Q4_K_M.gguf"]
         default:
-            return []
+            // Construct a best-guess filename from the modelId so the resolver
+            // can still locate conventionally-named .gguf files for unknown
+            // model IDs rather than failing silently with an empty candidate list.
+            let sanitized = modelId
+                .replacingOccurrences(of: " ", with: "-")
+                .replacingOccurrences(of: "/", with: "-")
+            return ["\(sanitized).gguf", "\(sanitized)-Q4_K_M.gguf"]
         }
     }
 

@@ -42,21 +42,26 @@ class GeminiService: ObservableObject {
     
     func stopRecording() async throws -> String {
         audioRecorder?.stop()
+        audioRecorder = nil
         isRecording = false
-        
+
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("recording.m4a")
+        guard FileManager.default.fileExists(atPath: tempURL.path) else {
+            throw GeminiError.requestFailed
+        }
         let audioData = try Data(contentsOf: tempURL)
         let base64Audio = audioData.base64EncodedString()
-        
+
         return try await transcribeAudio(base64Audio: base64Audio)
     }
     
     func transcribeAudio(base64Audio: String) async throws -> String {
         guard isConfigured else { throw GeminiError.missingAPIKey }
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)")!
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         
         let body: [String: Any] = [
             "contents": [
@@ -98,10 +103,11 @@ class GeminiService: ObservableObject {
         \(memory)
         """
 
-        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=\(apiKey)")!
+        let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
 
         let body: [String: Any] = [
             "system_instruction": [

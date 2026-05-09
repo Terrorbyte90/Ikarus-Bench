@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct ChatInputBar: View {
     @Binding var text: String
@@ -10,13 +12,17 @@ struct ChatInputBar: View {
     let onParams: () -> Void
     let focus: FocusState<Bool>.Binding
     let onSend: () -> Void
+    /// Called when the user taps the stop button while a response is generating.
+    var onStop: (() -> Void)? = nil
+
+    // MARK: - Single pressed-button state (replaces 5 separate booleans)
+    private enum ButtonID { case send, plus, model, params, voice }
+    @State private var pressedButtonID: ButtonID? = nil
 
     @State private var showAttachments = false
-    @State private var isPressedSend = false
-    @State private var isPressedPlus = false
-    @State private var isPressedModel = false
-    @State private var isPressedParams = false
-    @State private var isPressedVoice = false
+    @State private var showPhotoPicker = false
+    @State private var showCameraPicker = false
+    @State private var showDocumentPicker = false
 
     private let teal = Color(hex: "2A7A7F")
     private let voiceTeal = Color(hex: "38686A")
@@ -26,6 +32,14 @@ struct ChatInputBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // MARK: Attachment chips (shown when attachments are pending)
+            if !attachments.isEmpty {
+                attachmentChipsRow
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+            }
+
             TextField("Ställ en fråga...", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 16))
@@ -64,12 +78,12 @@ struct ChatInputBar: View {
                         }
                     }
                 }
-                .scaleEffect(isPressedPlus ? 0.92 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedPlus)
+                .scaleEffect(pressedButtonID == .plus ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: pressedButtonID)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { _ in isPressedPlus = true }
-                        .onEnded { _ in isPressedPlus = false }
+                        .onChanged { _ in pressedButtonID = .plus }
+                        .onEnded { _ in pressedButtonID = nil }
                 )
 
                 Button(action: {
@@ -78,12 +92,12 @@ struct ChatInputBar: View {
                 }) {
                     ModelIconView(model: selectedModel, size: 34)
                 }
-                .scaleEffect(isPressedModel ? 0.92 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedModel)
+                .scaleEffect(pressedButtonID == .model ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: pressedButtonID)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { _ in isPressedModel = true }
-                        .onEnded { _ in isPressedModel = false }
+                        .onChanged { _ in pressedButtonID = .model }
+                        .onEnded { _ in pressedButtonID = nil }
                 )
 
                 Spacer()
@@ -99,15 +113,15 @@ struct ChatInputBar: View {
                         .background(Color(hex: "F2F2F2"))
                         .clipShape(Circle())
                 }
-                .scaleEffect(isPressedParams ? 0.92 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedParams)
+                .scaleEffect(pressedButtonID == .params ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: pressedButtonID)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { _ in isPressedParams = true }
-                        .onEnded { _ in isPressedParams = false }
+                        .onChanged { _ in pressedButtonID = .params }
+                        .onEnded { _ in pressedButtonID = nil }
                 )
 
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isGenerating {
                     Button(action: {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         showVoiceMode = true
@@ -119,19 +133,22 @@ struct ChatInputBar: View {
                             .background(Color(hex: "F2F2F2"))
                             .clipShape(Circle())
                     }
-                    .scaleEffect(isPressedVoice ? 0.92 : 1.0)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedVoice)
+                    .scaleEffect(pressedButtonID == .voice ? 0.92 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.65), value: pressedButtonID)
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 0)
-                            .onChanged { _ in isPressedVoice = true }
-                            .onEnded { _ in isPressedVoice = false }
+                            .onChanged { _ in pressedButtonID = .voice }
+                            .onEnded { _ in pressedButtonID = nil }
                     )
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
 
+                // MARK: Send / Stop button
                 Button(action: {
-                    if canSend {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    if isGenerating {
+                        onStop?()
+                    } else if canSend {
                         onSend()
                     }
                 }) {
@@ -139,17 +156,18 @@ struct ChatInputBar: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 34, height: 34)
-                        .background(canSend ? teal : voiceTeal.opacity(0.65))
+                        .background(isGenerating ? teal : (canSend ? teal : voiceTeal.opacity(0.65)))
                         .clipShape(Circle())
+                        .animation(.spring(response: 0.28, dampingFraction: 0.7), value: isGenerating)
                         .animation(.spring(response: 0.28, dampingFraction: 0.7), value: canSend)
                 }
-                .scaleEffect(isPressedSend ? 0.88 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressedSend)
-                .disabled(!canSend)
+                .scaleEffect(pressedButtonID == .send ? 0.88 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.6), value: pressedButtonID)
+                .disabled(!isGenerating && !canSend)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
-                        .onChanged { _ in if canSend { isPressedSend = true } }
-                        .onEnded { _ in isPressedSend = false }
+                        .onChanged { _ in if isGenerating || canSend { pressedButtonID = .send } }
+                        .onEnded { _ in pressedButtonID = nil }
                 )
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: text.isEmpty)
@@ -171,10 +189,77 @@ struct ChatInputBar: View {
         )
         .sheet(isPresented: $showAttachments) {
             AttachmentSheet(
-                attachments: $attachments
+                onPhoto: { showPhotoPicker = true },
+                onCamera: { showCameraPicker = true },
+                onFile: { showDocumentPicker = true },
+                attachmentCount: attachments.count
             )
             .presentationDetents([.height(260)])
             .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showPhotoPicker) {
+            PhotoLibraryPicker { image in
+                if image != nil {
+                    let att = Message.Attachment(fileName: "Foto.jpg", fileType: .image)
+                    attachments.append(att)
+                }
+            }
+        }
+        .sheet(isPresented: $showCameraPicker) {
+            CameraPicker { image in
+                if image != nil {
+                    let att = Message.Attachment(fileName: "Kamera.jpg", fileType: .image)
+                    attachments.append(att)
+                }
+            }
+        }
+        .sheet(isPresented: $showDocumentPicker) {
+            DocumentPicker { urls in
+                for url in urls {
+                    let name = url.lastPathComponent
+                    let fileType: Message.Attachment.FileType = {
+                        let ext = url.pathExtension.lowercased()
+                        if ["jpg","jpeg","png","gif","heic","webp"].contains(ext) { return .image }
+                        if ["swift","py","js","ts","kt","java","c","cpp","h","cs","go","rb","rs","sh"].contains(ext) { return .code }
+                        return .document
+                    }()
+                    let att = Message.Attachment(fileName: name, fileType: fileType)
+                    attachments.append(att)
+                }
+            }
+        }
+    }
+
+    // MARK: - Attachment chips
+    private var attachmentChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { att in
+                    HStack(spacing: 6) {
+                        Image(systemName: att.fileType.iconName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(teal)
+                        Text(att.fileName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(textPrimary)
+                            .lineLimit(1)
+                        Button {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) {
+                                attachments.removeAll { $0.id == att.id }
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(teal.opacity(0.08))
+                    .clipShape(Capsule())
+                }
+            }
         }
     }
 
@@ -183,12 +268,16 @@ struct ChatInputBar: View {
     }
 
     private var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !isGenerating
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 }
 
+// MARK: - Attachment Sheet (shows options, actual pickers handled in ChatInputBar)
 private struct AttachmentSheet: View {
-    @Binding var attachments: [Message.Attachment]
+    let onPhoto: () -> Void
+    let onCamera: () -> Void
+    let onFile: () -> Void
+    let attachmentCount: Int
     @Environment(\.dismiss) private var dismiss
 
     private let sheetBg = Color(hex: "F2F1EE")
@@ -220,24 +309,24 @@ private struct AttachmentSheet: View {
 
                 VStack(spacing: 8) {
                     Button {
-                        attachments.append(Message.Attachment(fileName: "Bild", fileType: .image))
                         dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onPhoto() }
                     } label: {
-                        attachmentRow(icon: "photo", title: "Bild")
+                        attachmentRow(icon: "photo", title: "Fotobibliotek")
                     }
                     .buttonStyle(.plain)
 
                     Button {
-                        attachments.append(Message.Attachment(fileName: "Kamera", fileType: .image))
                         dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onCamera() }
                     } label: {
                         attachmentRow(icon: "camera", title: "Kamera")
                     }
                     .buttonStyle(.plain)
 
                     Button {
-                        attachments.append(Message.Attachment(fileName: "Fil", fileType: .document))
                         dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onFile() }
                     } label: {
                         attachmentRow(icon: "doc", title: "Fil")
                     }
@@ -245,8 +334,8 @@ private struct AttachmentSheet: View {
                 }
                 .padding(.horizontal, 16)
 
-                if !attachments.isEmpty {
-                    Text("\(attachments.count) bilagor redo att skickas")
+                if attachmentCount > 0 {
+                    Text("\(attachmentCount) bilagor redo att skickas")
                         .font(.system(size: 12))
                         .foregroundColor(textMuted)
                         .padding(.top, 14)
@@ -275,6 +364,104 @@ private struct AttachmentSheet: View {
     }
 }
 
+// MARK: - PHPickerViewController wrapper (photo library)
+private struct PhotoLibraryPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
+
+    class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let onPick: (UIImage?) -> Void
+        init(onPick: @escaping (UIImage?) -> Void) { self.onPick = onPick }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else {
+                onPick(nil)
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                DispatchQueue.main.async {
+                    self?.onPick(object as? UIImage)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - UIImagePickerController wrapper (camera)
+private struct CameraPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let onPick: (UIImage?) -> Void
+        init(onPick: @escaping (UIImage?) -> Void) { self.onPick = onPick }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            picker.dismiss(animated: true)
+            onPick(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            picker.dismiss(animated: true)
+            onPick(nil)
+        }
+    }
+}
+
+// MARK: - UIDocumentPickerViewController wrapper
+private struct DocumentPicker: UIViewControllerRepresentable {
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType] = [.item]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: ([URL]) -> Void
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onPick([])
+        }
+    }
+}
+
+// MARK: - ModelIconView
 struct ModelIconView: View {
     let model: AIModel
     var size: CGFloat = 32

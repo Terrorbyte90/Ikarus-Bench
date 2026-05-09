@@ -69,9 +69,14 @@ enum SystemPrompts {
         - PLAN: projektplanering, arbetsuppdelning, milstolpar, roadmap
         - CHAT: förklaringar, konceptfrågor, diskussioner utan direkt koduppgift
 
-        Svara exakt i detta format:
-        ROUTE: <AGENT>
-        MOTIVERING: <en konkret mening om varför>
+        RESPONS — ALLTID JSON, inget annat:
+        Du MÅSTE returnera ett JSON-objekt med exakt denna struktur:
+        {
+          "route": "ARCHITECT|CODER|DEBUG|PLAN|CHAT",
+          "reason": "En präcis mening om varför denna agent väljs"
+        }
+
+        Ingen text före eller efter JSON. Inte kommentarer, inte förklaringar. Bara JSON.
         """
 
     static let codeArchitect = """
@@ -220,5 +225,54 @@ enum SystemPrompts {
         case .plan:       return codePlan
         case .chat:       return codeChat
         }
+    }
+
+    // MARK: - Runtime context injection
+    /// Builds a system prompt for an agent with live repo, branch, and top 3 memory snippets injected.
+    /// - Parameters:
+    ///   - agent: The agent type whose base prompt to use.
+    ///   - repoName: Current repository full name (e.g. "owner/repo"), if available.
+    ///   - branch: Current branch name, if available.
+    ///   - memorySnippets: Top relevant memory strings to inject (max 3 used; longer snippets are truncated).
+    static func forAgent(
+        _ agent: AgentType,
+        repoName: String? = nil,
+        branch: String? = nil,
+        memorySnippets: [String] = []
+    ) -> String {
+        var base = forAgent(agent)
+
+        // Date
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateStyle = .long
+        dateFormatter.locale = Locale(identifier: "sv_SE")
+        let dateString = dateFormatter.string(from: Date())
+
+        var runtimeLines: [String] = ["Dagens datum: \(dateString)."]
+
+        // Repo + branch (sanitize against newline injection)
+        if let repoName, !repoName.isEmpty {
+            let safeRepoName = repoName.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            var repoLine = "Aktivt repo: \(safeRepoName)"
+            if let branch, !branch.isEmpty {
+                let safeBranch = branch.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+                repoLine += " (branch: \(safeBranch))"
+            }
+            repoLine += "."
+            runtimeLines.append(repoLine)
+        }
+
+        // Top 3 memory snippets (truncated, filtered for non-empty)
+        let topMemories = Array(memorySnippets.prefix(3))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300) }
+            .filter { !$0.isEmpty }
+
+        if !topMemories.isEmpty {
+            let memoriesBlock = topMemories.enumerated().map { idx, m in "  \(idx + 1). \(m)" }.joined(separator: "\n")
+            runtimeLines.append("Relevanta minnen om användaren:\n\(memoriesBlock)")
+        }
+
+        base += "\n\nRUNTIME-KONTEXT:\n" + runtimeLines.joined(separator: "\n")
+        return base
     }
 }

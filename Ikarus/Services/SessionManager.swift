@@ -169,8 +169,12 @@ final class SessionManager: ObservableObject {
 
     // MARK: - Persistens
     private func save() {
-        if let data = try? JSONEncoder().encode(sessions) {
-            UserDefaults.standard.set(data, forKey: storageKey)
+        let snapshot = sessions
+        let key = storageKey
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(data, forKey: key)
+            }
         }
     }
 
@@ -183,12 +187,11 @@ final class SessionManager: ObservableObject {
     }
 
     private func trimIfNeeded() {
-        if sessions.count > maxSessions {
-            // Ta bort äldsta opinnede sessioner
-            let unpinned = sessions.indices.filter { !sessions[$0].isPinned }
-            if let last = unpinned.last {
-                sessions.remove(at: last)
-            }
+        // Remove oldest unpinned sessions until we're within the limit
+        while sessions.count > maxSessions {
+            let unpinnedIndices = sessions.indices.filter { !sessions[$0].isPinned }
+            guard let last = unpinnedIndices.last else { break }
+            sessions.remove(at: last)
         }
     }
 }

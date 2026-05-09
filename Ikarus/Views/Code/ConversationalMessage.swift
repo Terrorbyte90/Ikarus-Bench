@@ -6,7 +6,11 @@ import SwiftUI
 struct ConversationalMessage: View {
     let message: Message
     @State private var copiedMessage = false
-    @State private var copiedCode = false
+    @State private var copiedCodes: Set<Int> = []
+    @State private var parsedParts: [ContentPart] = []
+    @State private var parsedContent_lastInput: String = ""
+    @State private var copiedMessageTimer: Task<Void, Never>? = nil
+    @State private var copiedCodeTimers: [Int: Task<Void, Never>] = [:]
 
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
@@ -28,7 +32,7 @@ struct ConversationalMessage: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: 300, alignment: .trailing)
+                    .frame(maxWidth: 600, alignment: .trailing)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -111,14 +115,31 @@ struct ConversationalMessage: View {
     /// Shows animated status while the AI is working
     @ViewBuilder
     private func assistantStatusIndicator() -> some View {
-        if let steps = message.thinkingSteps, let activeStep = steps.first(where: { $0.isAnimating || !$0.isComplete }) {
-            // Visa aktuellt thinking step
-            HStack(spacing: 8) {
-                ProgressDots()
-                Text(activeStep.title)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundColor(textMuted)
-                    .lineLimit(1)
+        if let steps = message.thinkingSteps, !steps.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(steps) { step in
+                    HStack(spacing: 8) {
+                        if step.isComplete {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(teal)
+                        } else if step.isAnimating {
+                            TimelineView(.animation(minimumInterval: 0.4, paused: false)) { _ in
+                                Circle()
+                                    .fill(teal)
+                                    .frame(width: 6, height: 6)
+                            }
+                        } else {
+                            Circle()
+                                .stroke(textFaint, lineWidth: 1.5)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(step.title)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundColor(textMuted)
+                            .lineLimit(1)
+                    }
+                }
             }
         } else {
             HStack(spacing: 8) {
@@ -134,16 +155,40 @@ struct ConversationalMessage: View {
     /// Renders the parsed markdown content conversationally
     @ViewBuilder
     private func contentView(for content: String) -> some View {
+        let parts = content == parsedContent_lastInput ? parsedParts : parseContent(content)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(parseContent(content).enumerated()), id: \.offset) { _, part in
+            // Track code block index for copied state
+            let indexed: [(Int, ContentPart)] = {
+                var codeIdx = 0
+                return parts.map { part -> (Int, ContentPart) in
+                    if case .code = part {
+                        let idx = codeIdx
+                        codeIdx += 1
+                        return (idx, part)
+                    }
+                    return (-1, part)
+                }
+            }()
+            ForEach(Array(indexed.enumerated()), id: \.offset) { _, pair in
+                let (codeIdx, part) = pair
                 switch part {
                 case .text(let t):
                     ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
                         markdownBlock(block)
                     }
                 case .code(let code, let lang):
-                    codeBlock(code, language: lang)
+                    codeBlock(code, language: lang, index: codeIdx)
                 }
+            }
+        }
+        .onChange(of: content) { newContent in
+            parsedContent_lastInput = newContent
+            parsedParts = parseContent(newContent)
+        }
+        .onAppear {
+            if parsedContent_lastInput != content {
+                parsedContent_lastInput = content
+                parsedParts = parseContent(content)
             }
         }
     }
@@ -356,53 +401,62 @@ struct ConversationalMessage: View {
     }
 
     // MARK: - Code Block
-    private func codeBlock(_ code: String, language: String?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func codeBlock(_ code: String, language: String?, index: Int) -> some View {
+        let isCopied = copiedCodes.contains(index)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(textMuted)
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(teal)
+                    Text(language ?? "code")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(textMuted)
+                }
                 Spacer()
                 Button {
                     copyToPasteboard(code)
-                    copiedCode = true
+                    copiedCodes.insert(index)
+                    copiedCodeTimers[index]?.cancel()
+                    copiedCodeTimers[index] = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        if !Task.isCancelled {
+                            copiedCodes.remove(index)
+                            copiedCodeTimers.removeValue(forKey: index)
+                        }
+                    }
                 } label: {
-                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: copiedCode ? .semibold : .regular))
-                        .foregroundColor(copiedCode ? teal : textMuted)
+                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: isCopied ? .semibold : .regular))
+                        .foregroundColor(isCopied ? teal : textMuted)
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(hex: "EBEBEB"))
+            .padding(.vertical, 10)
+            .background(Color(hex: "F5F5F5"))
 
-            Text(code)
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(textPrimary)
-                .textSelection(.enabled)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: 13, weight: .regular, design: .monospaced))
+                    .foregroundColor(textPrimary)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .background(Color(hex: "F2F1EE"))
+        .background(Color(hex: "FAFAF9"))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.black.opacity(0.06), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: - Helpers
     private func copyToPasteboard(_ value: String) {
         UIPasteboard.general.string = value
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            copiedMessage = false
-            copiedCode = false
-        }
     }
 }
 

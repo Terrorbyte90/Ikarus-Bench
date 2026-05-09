@@ -5,6 +5,7 @@ class GitHubService: ObservableObject {
     static let shared = GitHubService()
     
     private let baseURL = "https://api.github.com"
+    private static let iso8601: ISO8601DateFormatter = ISO8601DateFormatter()
     private var token: String {
         KeychainService.shared.get("IKARUS_GITHUB_TOKEN") ?? ""
     }
@@ -50,10 +51,16 @@ class GitHubService: ObservableObject {
         fileTreeCache.removeAll()
         fileContentCache.removeAll()
         commitsCache.removeAll()
-        if let data = try? JSONEncoder().encode(updated) {
-            UserDefaults.standard.set(data, forKey: selectedRepoKey)
+        // Persist to UserDefaults on a background thread to avoid blocking the main actor
+        let repoKey = selectedRepoKey
+        let branchKey = selectedBranchKey
+        let branchValue = updated.selectedBranch
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(updated) {
+                UserDefaults.standard.set(data, forKey: repoKey)
+            }
+            UserDefaults.standard.set(branchValue, forKey: branchKey)
         }
-        UserDefaults.standard.set(updated.selectedBranch, forKey: selectedBranchKey)
     }
 
     func validateToken() async throws {
@@ -61,14 +68,22 @@ class GitHubService: ObservableObject {
     }
     
     func fetchRepos() async throws -> [GitHubRepo] {
-        let url = apiURL("user", "repos", queryItems: [
-            URLQueryItem(name: "per_page", value: "100"),
-            URLQueryItem(name: "sort", value: "updated")
-        ])
-        let data = try await githubData(for: url)
-        let rawRepos = try JSONDecoder().decode([GitHubRawRepo].self, from: data)
-        
-        repos = rawRepos.map { repo in
+        var allRaw: [GitHubRawRepo] = []
+        var page = 1
+        while true {
+            let url = apiURL("user", "repos", queryItems: [
+                URLQueryItem(name: "per_page", value: "100"),
+                URLQueryItem(name: "page", value: String(page)),
+                URLQueryItem(name: "sort", value: "updated")
+            ])
+            let data = try await githubData(for: url)
+            let pageRaw = try JSONDecoder().decode([GitHubRawRepo].self, from: data)
+            allRaw.append(contentsOf: pageRaw)
+            if pageRaw.count < 100 { break }
+            page += 1
+        }
+
+        repos = allRaw.map { repo in
             GitHubRepo(
                 id: repo.id,
                 name: repo.name,
@@ -83,10 +98,20 @@ class GitHubService: ObservableObject {
     }
     
     func fetchBranches(for repo: GitHubRepo) async throws -> [String] {
-        let url = apiURL("repos", repo.fullName, "branches")
-        let data = try await githubData(for: url)
-        let branchList = try JSONDecoder().decode([BranchInfo].self, from: data)
-        branches = branchList.map { $0.name }
+        var allBranches: [BranchInfo] = []
+        var page = 1
+        while true {
+            let url = apiURL("repos", repo.fullName, "branches", queryItems: [
+                URLQueryItem(name: "per_page", value: "100"),
+                URLQueryItem(name: "page", value: String(page))
+            ])
+            let data = try await githubData(for: url)
+            let pageBranches = try JSONDecoder().decode([BranchInfo].self, from: data)
+            allBranches.append(contentsOf: pageBranches)
+            if pageBranches.count < 100 { break }
+            page += 1
+        }
+        branches = allBranches.map { $0.name }
         return branches
     }
 
@@ -151,48 +176,78 @@ class GitHubService: ObservableObject {
     func duplicateSelectedRepo(to newName: String, isPrivate: Bool) async throws -> GitHubRepo {
         guard let source = currentRepo else { throw GitHubServiceError.noRepoSelected }
         let sourceBranch = selectedBranch ?? source.selectedBranch ?? source.defaultBranch
+        let files = try await listRepoFiles(ownerRepo: source.fullName, branch: sourceBranch)
+        let textFiles = files.filter { GitHubService.isLikelyTextFile($0) }
+        let batchLimit = 20
+        let copyable = Array(textFiles.prefix(batchLimit))
+        let truncatedCount = textFiles.count - copyable.count
+
+        // Build description noting any truncation
+        var repoDescription = "Klonad från \(source.fullName)#\(sourceBranch) via Ikarus"
+        if truncatedCount > 0 {
+            repoDescription += " (\(truncatedCount) fil\(truncatedCount == 1 ? "" : "er") utelämnad\(truncatedCount == 1 ? "" : "es") pga batch-gräns)"
+        }
+
         let target = try await createRepo(
             name: newName,
             isPrivate: isPrivate,
-            description: "Klonad från \(source.fullName)#\(sourceBranch) via Ikarus"
+            description: repoDescription
         )
-        let files = try await listRepoFiles(ownerRepo: source.fullName, branch: sourceBranch)
-        let copyable = Array(
-            files
-                .filter { GitHubService.isLikelyTextFile($0) }
-                .prefix(20)  // Batch limit: max 20 files to avoid long-running hangs
-        )
-        for path in copyable {
-            // Per-file timeout of 10 seconds; skip file on any error rather than crashing
-            do {
-                let content = try await withFileTimeout(seconds: 10) {
-                    try await self.getRepoFileContent(ownerRepo: source.fullName, path: path, branch: sourceBranch)
+
+        // Copy files in parallel using withThrowingTaskGroup
+        let sourceFullName = source.fullName
+        let targetFullName = target.fullName
+        let targetDefaultBranch = target.defaultBranch
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for path in copyable {
+                group.addTask {
+                    do {
+                        let content = try await self.withFileTimeout(seconds: 10) {
+                            try await self.getRepoFileContent(ownerRepo: sourceFullName, path: path, branch: sourceBranch)
+                        }
+                        try await self.createOrUpdateFile(
+                            ownerRepo: targetFullName,
+                            path: path,
+                            content: content,
+                            message: "Clone \(path) from \(sourceFullName)",
+                            branch: targetDefaultBranch
+                        )
+                    } catch {
+                        // Skip file on error rather than failing the whole operation
+                    }
                 }
-                try await self.createOrUpdateFile(
-                    ownerRepo: target.fullName,
-                    path: path,
-                    content: content,
-                    message: "Clone \(path) from \(source.fullName)",
-                    branch: target.defaultBranch
-                )
-            } catch {
-                // Skip this file and continue with the rest
-                continue
             }
+            // Collect all tasks (errors are swallowed inside each task above)
+            for try await _ in group {}
         }
+
         selectRepo(target, branch: target.defaultBranch)
         return target
     }
     
-    func commitAndPush(message: String, files: [String]) async throws {
+    func commitAndPush(message: String, files: [String], repoRootPath: String? = nil) async throws {
         guard let repo = currentRepo else { throw GitHubServiceError.noRepoSelected }
         for path in files {
             let url = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             let content = try String(contentsOf: url, encoding: .utf8)
+            // Derive the relative path from the repo root so directory structure is preserved.
+            let relativePath: String
+            if let root = repoRootPath {
+                let rootURL = URL(fileURLWithPath: root).standardized
+                let fileURL = url.standardized
+                let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+                if fileURL.path.hasPrefix(rootPath) {
+                    relativePath = String(fileURL.path.dropFirst(rootPath.count))
+                } else {
+                    relativePath = url.lastPathComponent
+                }
+            } else {
+                relativePath = url.lastPathComponent
+            }
             try await createOrUpdateFile(
                 ownerRepo: repo.fullName,
-                path: url.lastPathComponent,
+                path: relativePath,
                 content: content,
                 message: message,
                 branch: selectedBranch ?? repo.defaultBranch
@@ -265,8 +320,11 @@ class GitHubService: ObservableObject {
         } ?? []))
         let file = try JSONDecoder().decode(GitHubContentFile.self, from: data)
         let cleaned = file.content.replacingOccurrences(of: "\n", with: "")
-        guard let decoded = Data(base64Encoded: cleaned),
-              let text = String(data: decoded, encoding: .utf8) else {
+        guard let decoded = Data(base64Encoded: cleaned) else {
+            throw GitHubServiceError.invalidContent
+        }
+        guard let text = String(data: decoded, encoding: .utf8)
+                      ?? String(data: decoded, encoding: .isoLatin1) else {
             throw GitHubServiceError.invalidContent
         }
         fileContentCache[key] = (Date(), text)
@@ -333,6 +391,15 @@ class GitHubService: ObservableObject {
         guard isConfigured else { throw GitHubServiceError.missingToken }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { return data }
+        // Rate limit guard: check remaining quota or 403/429 responses
+        let remaining = http.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap(Int.init) ?? Int.max
+        if remaining == 0 || http.statusCode == 429 ||
+           (http.statusCode == 403 && remaining == 0) {
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
+                ?? http.value(forHTTPHeaderField: "X-RateLimit-Reset")
+                ?? "okänt"
+            throw GitHubServiceError.rateLimited(retryAfter: retryAfter)
+        }
         guard (200..<300).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw GitHubServiceError.requestFailed(http.statusCode, body)
@@ -352,7 +419,7 @@ class GitHubService: ObservableObject {
     }
 
     private func githubRequest(url: URL, method: String = "GET") -> URLRequest {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -442,52 +509,73 @@ class GitHubService: ObservableObject {
     }
 
     private func updateBuildStatusIfNeeded() async {
-        // Hämta aktuell build status från GitHub Actions
-        // Om den ändrats, notifiera CodeContextManager
         let contextManager = CodeContextManager.shared
+        guard let context = contextManager.currentContext else { return }
 
-        // Simulerad status-hämtning
-        let newStatus: CodeContext.BuildStatusEnum = .idle
-
-        if let context = contextManager.currentContext,
-           context.buildStatus != newStatus {
-            // Status changed - uppdatera context
-            contextManager.updateContext(
-                branch: context.currentBranch,
-                commits: context.recentCommits,
-                changedFiles: context.lastChangedFiles,
-                buildStatus: newStatus,
-                repoPath: context.repoPath
-            )
-        }
-    }
-
-    @MainActor
-    func smartFetchRelevantFiles(for prompt: String) -> [String] {
-        // Baserat på prompt, hämta relevanta filer från repo
-        let keywords = prompt.lowercased().components(separatedBy: " ")
-        var relevantFiles: [String] = []
-
-        // Hämta filer som matchar keywords
-        if keywords.contains("swift") {
-            relevantFiles.append(contentsOf: getAllSwiftFiles())
+        // Fetch real build status from GitHub Actions
+        let apiStatus = await getBuildStatus()
+        let newStatus: CodeContext.BuildStatusEnum
+        switch apiStatus {
+        case .idle:
+            newStatus = .idle
+        case .building:
+            newStatus = .building
+        case .success:
+            newStatus = .success
+        case .failure:
+            newStatus = .failed
         }
 
-        if keywords.contains("ui") || keywords.contains("view") {
-            relevantFiles.append(contentsOf: getViewFiles())
+        guard context.buildStatus != newStatus else { return }
+        contextManager.updateContext(
+            branch: context.currentBranch,
+            commits: context.recentCommits,
+            changedFiles: context.lastChangedFiles,
+            buildStatus: newStatus,
+            repoPath: context.repoPath
+        )
+    }
+
+    /// Asynchronously fetches the file tree for the current repo and returns the top N files
+    /// most relevant to `prompt`, ranked by a simple scoring heuristic.
+    func smartFetchRelevantFiles(for prompt: String, topN: Int = 10) async -> [String] {
+        guard let repo = currentRepo else { return [] }
+        let branch = selectedBranch ?? repo.defaultBranch
+        guard let allFiles = try? await listRepoFiles(ownerRepo: repo.fullName, branch: branch) else {
+            return []
         }
-
-        return Array(Set(relevantFiles)).prefix(5).map { String($0) }
+        let keywords = prompt.lowercased().components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        let scored = allFiles.map { path -> (path: String, score: Int) in
+            (path, GitHubService.scoreFile(path, keywords: keywords))
+        }
+        return scored
+            .filter { $0.score > 0 }
+            .sorted { $0.score > $1.score }
+            .prefix(topN)
+            .map(\.path)
     }
 
-    private func getAllSwiftFiles() -> [String] {
-        // Hämta lista med Swift-filer från repo
-        return []
-    }
-
-    private func getViewFiles() -> [String] {
-        // Hämta View-filer
-        return []
+    /// Scores a file path against a set of search keywords.
+    /// Higher score = more relevant.
+    private static func scoreFile(_ path: String, keywords: [String]) -> Int {
+        let lower = path.lowercased()
+        let ext = (path as NSString).pathExtension.lowercased()
+        var score = 0
+        // Keyword matches in path components
+        for keyword in keywords {
+            if lower.contains(keyword) { score += 3 }
+        }
+        // Boost preferred source extensions
+        let sourceExts: Set<String> = ["swift", "kt", "java", "py", "ts", "tsx", "js", "jsx", "go", "rs"]
+        if sourceExts.contains(ext) { score += 2 }
+        // Boost well-known important files
+        let importantNames = ["appdelegate", "scenedelegate", "contentview", "main", "package", "readme", "makefile"]
+        let filename = (lower as NSString).lastPathComponent
+        if importantNames.contains(where: { filename.contains($0) }) { score += 1 }
+        // Penalise lock files, build artefacts, hidden dirs
+        let penaltyPrefixes = [".build/", "deriveddata/", "pods/", "node_modules/", ".git/"]
+        if penaltyPrefixes.contains(where: { lower.hasPrefix($0) }) { score -= 10 }
+        return score
     }
 }
 
@@ -622,8 +710,8 @@ struct WorkflowRun: Codable {
         case updatedAt = "updated_at"
     }
 
-    var createdAtDate: Date? { ISO8601DateFormatter().date(from: createdAt) }
-    var updatedAtDate: Date? { ISO8601DateFormatter().date(from: updatedAt) }
+    var createdAtDate: Date? { GitHubService.iso8601.date(from: createdAt) }
+    var updatedAtDate: Date? { GitHubService.iso8601.date(from: updatedAt) }
 }
 
 struct GitHubCloneMetadata: Codable {
@@ -638,6 +726,7 @@ enum GitHubServiceError: LocalizedError {
     case invalidContent
     case invalidRepoName
     case requestFailed(Int, String)
+    case rateLimited(retryAfter: String)
 
     var errorDescription: String? {
         switch self {
@@ -651,6 +740,8 @@ enum GitHubServiceError: LocalizedError {
             return "Ange ett giltigt repo-namn."
         case .requestFailed(let status, let body):
             return "GitHub svarade med \(status): \(body)"
+        case .rateLimited(let retryAfter):
+            return "GitHub rate limit nådd. Försök igen efter: \(retryAfter)."
         }
     }
 }
