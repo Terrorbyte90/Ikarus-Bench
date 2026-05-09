@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// MessageBubble - Premium conversational message display for Chat
+/// Replaces old bubble-based design with natural text flow like Claude Code
 struct MessageBubble: View {
     let message: Message
     @State private var showAttachmentList = false
@@ -10,206 +12,179 @@ struct MessageBubble: View {
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
-    private let sheetBg = Color(hex: "F2F1EE")
 
     var body: some View {
-        VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 10) {
-
-            // Thinking steps — only for assistant
-            if let steps = message.thinkingSteps, !steps.isEmpty, message.role == .assistant {
-                ThinkingStepsView(steps: steps)
-            }
-
-            // Sources
-            if let sources = message.sources, !sources.isEmpty, message.role == .assistant {
-                sourcesView(sources)
-            }
-
-            // Content
+        VStack(alignment: .leading, spacing: 12) {
             if message.role == .user {
-                userMessage
-            } else {
-                assistantMessage
-            }
+                // User message: right-aligned, subtle styling
+                HStack(spacing: 12) {
+                    Spacer(minLength: 60)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if !message.content.isEmpty {
+                            Text(message.content)
+                                .font(.system(size: 16, weight: .regular))
+                                .foregroundColor(textPrimary)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 
-            // Model badge
-            if let modelId = message.modelUsed,
-               message.role == .assistant,
-               !message.isStreaming,
-               !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                responseToolbar(modelId: modelId)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
-    }
-
-    // MARK: - User message (pill with teal bg)
-
-    private var userMessage: some View {
-        HStack {
-            Spacer(minLength: 60)
-
-            VStack(alignment: .trailing, spacing: 8) {
-                if !message.content.isEmpty {
-                    Text(message.content)
-                        .font(.system(size: 16))
-                        .foregroundColor(textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        if let attachments = message.attachments, !attachments.isEmpty {
+                            attachmentPill(attachments)
+                            if showAttachmentList {
+                                attachmentDropdown(attachments)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 320, alignment: .trailing)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            } else {
+                // Assistant message: conversational, left-aligned
+                VStack(alignment: .leading, spacing: 10) {
+                    // Thinking steps (subtle, inline display)
+                    if let steps = message.thinkingSteps, !steps.isEmpty {
+                        thinkingStepsDisplay(steps)
+                    }
 
-                if let attachments = message.attachments, !attachments.isEmpty {
-                    attachmentPill(attachments)
-                    if showAttachmentList {
-                        attachmentDropdown(attachments)
+                    // Main content
+                    if message.isStreaming && message.content.isEmpty {
+                        // Show loading indicator while thinking
+                        HStack(spacing: 6) {
+                            ForEach(0..<3) { i in
+                                Circle()
+                                    .fill(textFaint)
+                                    .frame(width: 4, height: 4)
+                                    .animation(
+                                        .easeInOut(duration: 0.6)
+                                            .repeatForever()
+                                            .delay(Double(i) * 0.2),
+                                        value: message.isStreaming
+                                    )
+                            }
+                            Text("Tänker...")
+                                .font(.system(size: 14, weight: .regular))
+                                .foregroundColor(textMuted)
+                        }
+                    } else if !message.content.isEmpty {
+                        // Render main content with markdown
+                        contentView(for: message.content)
+                    }
+
+                    // Sources (if available)
+                    if let sources = message.sources, !sources.isEmpty {
+                        sourcesView(sources)
+                    }
+
+                    // Model info and actions (after streaming completes)
+                    if !message.isStreaming && !message.content.isEmpty {
+                        if let modelId = message.modelUsed {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(teal)
+                                Text(AIModel.model(by: modelId)?.name ?? modelId)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(textMuted)
+                                if let cost = message.responseCost {
+                                    Text("$\(String(format: "%.4f", cost))")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundColor(teal)
+                                }
+                                Spacer()
+
+                                Button {
+                                    shareMessage()
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(textFaint)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    copyToPasteboard(message.content)
+                                    copiedMessage = true
+                                } label: {
+                                    Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundColor(copiedMessage ? teal : textFaint)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.top, 6)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(
-                LinearGradient(
-                    colors: [Color.white, Color(hex: "F3F1EC")],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.white.opacity(0.8), lineWidth: 0.8)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: Color.black.opacity(0.045), radius: 14, x: 0, y: 6)
         }
     }
 
-    // MARK: - Assistant message (plain text, no bubble)
-
+    // MARK: - Thinking Steps Display
+    /// Displays thinking steps in a subtle inline way
     @ViewBuilder
-    private var assistantMessage: some View {
-        if message.isStreaming && message.content.isEmpty {
-            // Show thinking steps or loading indicator while waiting for first chunk
-            if let steps = message.thinkingSteps, !steps.isEmpty {
-                ThinkingStepsView(steps: steps)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(assistantBubbleBackground)
-                    .overlay(assistantBubbleStroke)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
-            } else {
-                // Fallback: animated loading dots
-                HStack(spacing: 6) {
-                    ForEach(0..<3) { i in
+    private func thinkingStepsDisplay(_ steps: [Message.ThinkingStep]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                HStack(spacing: 8) {
+                    if step.isComplete {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(teal)
+                    } else if step.isAnimating {
+                        ProgressView()
+                            .tint(teal)
+                            .frame(width: 12, height: 12)
+                    } else {
                         Circle()
                             .fill(textFaint)
-                            .frame(width: 6, height: 6)
-                            .opacity(1)
-                            .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
+                            .frame(width: 8, height: 8)
+                            .padding(.horizontal, 2)
+                    }
+
+                    Text(step.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(step.isComplete ? textMuted : textPrimary)
+
+                    if step.isAnimating {
+                        Spacer()
+                        Text("pågår...")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(teal)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-                .background(assistantBubbleBackground)
-                .overlay(assistantBubbleStroke)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.5))
+                .cornerRadius(8)
             }
-        } else if message.isStreaming {
-            Text(message.content)
-                .font(.system(size: 16, weight: .regular, design: .default))
-                .foregroundColor(textPrimary)
-                .lineSpacing(7)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(assistantBubbleBackground)
-                .overlay(assistantBubbleStroke)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: Color.black.opacity(0.035), radius: 12, x: 0, y: 5)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(parseContent(message.content).enumerated()), id: \.offset) { _, part in
-                    switch part {
-                    case .text(let t):
-                        ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
-                            markdownBlock(block)
-                        }
-                    case .code(let code, let lang):
-                        codeBlock(code, language: lang)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: - Content View
+    /// Renders content with full markdown support
+    @ViewBuilder
+    private func contentView(for content: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(parseContent(content).enumerated()), id: \.offset) { _, part in
+                switch part {
+                case .text(let t):
+                    ForEach(Array(parseMarkdownBlocks(t).enumerated()), id: \.offset) { _, block in
+                        markdownBlock(block)
                     }
+                case .code(let code, let lang):
+                    codeBlock(code, language: lang)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var assistantBubbleBackground: some View {
-        LinearGradient(
-            colors: [
-                Color.white.opacity(0.96),
-                Color(hex: "F7F6F2").opacity(0.92)
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
-    private var assistantBubbleStroke: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.95), teal.opacity(0.10), Color.black.opacity(0.035)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.8
-            )
-    }
-
-    // MARK: - Code block
-
-    private func codeBlock(_ code: String, language: String?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language ?? "code")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(textMuted)
-                Spacer()
-                Button {
-                    copyToPasteboard(code)
-                    copiedCode = true
-                } label: {
-                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: copiedCode ? .semibold : .regular))
-                        .foregroundColor(copiedCode ? teal : textMuted)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(hex: "EBEBEB"))
-
-            Text(code)
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundColor(textPrimary)
-                .textSelection(.enabled)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .background(Color(hex: "F2F1EE"))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.06), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: - Content parser
-
+    // MARK: - Markdown Parsing & Rendering
     enum ContentPart {
         case text(String)
         case code(String, String?)
@@ -221,8 +196,6 @@ struct MessageBubble: View {
         case task(String, Bool, Int)
         case ordered(String, String)
         case quote(String)
-        case table([String], [[String]])
-        case divider
         case paragraph(String)
     }
 
@@ -265,41 +238,6 @@ struct MessageBubble: View {
         return parts
     }
 
-    private func markdownText(_ text: String) -> AttributedString {
-        var result = AttributedString()
-        var remaining = text[...]
-
-        while let start = remaining.firstIndex(of: "`") {
-            let prefix = String(remaining[..<start])
-            result += parsedInline(prefix)
-
-            let afterStart = remaining.index(after: start)
-            guard let end = remaining[afterStart...].firstIndex(of: "`") else {
-                result += parsedInline(String(remaining[start...]))
-                return result
-            }
-
-            var code = AttributedString(String(remaining[afterStart..<end]))
-            code.font = .system(size: 14, design: .monospaced)
-            code.foregroundColor = Color(hex: "333333")
-            code.backgroundColor = Color(hex: "F0EFEB")
-            result += code
-            remaining = remaining[remaining.index(after: end)...]
-        }
-
-        result += parsedInline(String(remaining))
-        return result
-    }
-
-    private func parsedInline(_ text: String) -> AttributedString {
-        var parsed = (try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
-        parsed.foregroundColor = textPrimary
-        return parsed
-    }
-
     private func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
@@ -320,16 +258,9 @@ struct MessageBubble: View {
                 flushParagraph()
             } else if line == "---" || line == "***" {
                 flushParagraph()
-                blocks.append(.divider)
             } else if line.hasPrefix("> ") {
                 flushParagraph()
                 blocks.append(.quote(String(line.dropFirst(2))))
-            } else if isMarkdownTableStart(lines: lines, index: index) {
-                flushParagraph()
-                let table = parseTable(lines: lines, startIndex: index)
-                blocks.append(.table(table.headers, table.rows))
-                index = table.nextIndex
-                continue
             } else if rawLine.hasPrefix("  - [ ] ") || rawLine.hasPrefix("  * [ ] ") {
                 flushParagraph()
                 blocks.append(.task(String(rawLine.dropFirst(8)), false, 1))
@@ -353,7 +284,7 @@ struct MessageBubble: View {
                 blocks.append(.heading(String(line.dropFirst(3)), 2))
             } else if line.hasPrefix("# ") {
                 flushParagraph()
-                blocks.append(.heading(String(line.dropFirst(2)), 2))
+                blocks.append(.heading(String(line.dropFirst(2)), 1))
             } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 flushParagraph()
                 blocks.append(.bullet(String(line.dropFirst(2)), 0))
@@ -378,82 +309,82 @@ struct MessageBubble: View {
     private func markdownBlock(_ block: MarkdownBlock) -> some View {
         switch block {
         case .heading(let text, let level):
-            Text(markdownText(text))
+            Text(text)
                 .font(.system(size: headingSize(level), weight: level <= 2 ? .bold : .semibold))
                 .foregroundColor(textPrimary)
-                .padding(.top, level <= 2 ? 12 : 7)
-                .padding(.bottom, 1)
+                .padding(.top, level <= 2 ? 10 : 6)
+                .padding(.bottom, 4)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+
         case .bullet(let text, let level):
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(level == 0 ? "•" : "◦")
                     .font(.system(size: level == 0 ? 16 : 14, weight: .medium))
                     .foregroundColor(textPrimary)
-                    .frame(width: 10, alignment: .center)
-                Text(markdownText(text))
-                    .font(.system(size: 16, weight: .regular, design: .default))
+                    .frame(width: 12, alignment: .center)
+                Text(text)
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
-                    .lineSpacing(7)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, CGFloat(level) * 18)
-            .padding(.vertical, 1)
+            .padding(.leading, CGFloat(level) * 16)
+            .padding(.vertical, 2)
+
         case .task(let text, let checked, let level):
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(checked ? teal : textFaint)
                     .frame(width: 16, alignment: .center)
-                Text(markdownText(text))
-                    .font(.system(size: 16, weight: .regular, design: .default))
+                Text(text)
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
-                    .lineSpacing(7)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, CGFloat(level) * 18)
-            .padding(.vertical, 1)
+            .padding(.leading, CGFloat(level) * 16)
+            .padding(.vertical, 2)
+
         case .ordered(let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker)
-                    .font(.system(size: 16))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(textPrimary)
-                    .frame(width: 22, alignment: .trailing)
-                Text(markdownText(text))
-                    .font(.system(size: 16, weight: .regular, design: .default))
+                    .frame(width: 28, alignment: .trailing)
+                Text(text)
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
-                    .lineSpacing(7)
+                    .lineSpacing(5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.vertical, 2)
+
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(teal.opacity(0.45))
+                    .fill(teal.opacity(0.4))
                     .frame(width: 3)
-                Text(markdownText(text))
-                    .font(.system(size: 15))
-                    .foregroundColor(textPrimary.opacity(0.84))
-                    .lineSpacing(6)
+                Text(text)
+                    .font(.system(size: 15, weight: .regular, design: .default))
+                    .foregroundColor(textPrimary.opacity(0.8))
+                    .lineSpacing(5)
+                    .italic()
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 4)
             .padding(.leading, 2)
-        case .table(let headers, let rows):
-            tableView(headers: headers, rows: rows)
-        case .divider:
-            Rectangle()
-                .fill(Color.black.opacity(0.08))
-                .frame(height: 1)
-                .padding(.vertical, 8)
+
         case .paragraph(let text):
-            Text(markdownText(text))
-                .font(.system(size: 16, weight: .regular, design: .default))
+            Text(text)
+                .font(.system(size: 16, weight: .regular))
                 .foregroundColor(textPrimary)
-                .lineSpacing(7)
+                .lineSpacing(5)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -461,127 +392,146 @@ struct MessageBubble: View {
 
     private func headingSize(_ level: Int) -> CGFloat {
         switch level {
-        case 1: return 20
-        case 2: return 18
+        case 1: return 22
+        case 2: return 19
         default: return 16
         }
     }
 
-    private func isMarkdownTableStart(lines: [String], index: Int) -> Bool {
-        guard index + 1 < lines.count else { return false }
-        return isTableLine(lines[index]) && isSeparatorLine(lines[index + 1])
-    }
-
-    private func isTableLine(_ line: String) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.contains("|") && trimmed.split(separator: "|", omittingEmptySubsequences: false).count >= 2
-    }
-
-    private func isSeparatorLine(_ line: String) -> Bool {
-        let cells = tableCells(line)
-        guard !cells.isEmpty else { return false }
-        return cells.allSatisfy { cell in
-            let trimmed = cell.trimmingCharacters(in: .whitespaces)
-            return !trimmed.isEmpty && trimmed.allSatisfy { $0 == "-" || $0 == ":" }
-        }
-    }
-
-    private func parseTable(lines: [String], startIndex: Int) -> (headers: [String], rows: [[String]], nextIndex: Int) {
-        let headers = tableCells(lines[startIndex])
-        var rows: [[String]] = []
-        var index = startIndex + 2
-        while index < lines.count, isTableLine(lines[index]) {
-            let row = tableCells(lines[index])
-            if !row.isEmpty {
-                rows.append(row)
-            }
-            index += 1
-        }
-        return (headers, rows, index)
-    }
-
-    private func tableCells(_ line: String) -> [String] {
-        var trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-        if trimmed.hasSuffix("|") { trimmed.removeLast() }
-        return trimmed
-            .split(separator: "|", omittingEmptySubsequences: false)
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-    }
-
-    private func tableView(headers: [String], rows: [[String]]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                tableRow(headers, isHeader: true)
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    tableRow(row, isHeader: false)
-                        .background(index.isMultiple(of: 2) ? Color.white.opacity(0.55) : Color.clear)
-                }
-            }
-            .background(Color(hex: "F7F6F3"))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.07), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func tableRow(_ cells: [String], isHeader: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                Text(markdownText(cell))
-                    .font(.system(size: 13, weight: isHeader ? .semibold : .regular))
-                    .foregroundColor(textPrimary)
-                    .lineLimit(3)
-                    .frame(width: 132, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(isHeader ? Color(hex: "EDEBE6") : Color.clear)
-            }
-        }
-    }
-
-    private func responseToolbar(modelId: String) -> some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10))
-                    .foregroundColor(teal)
-                Text(AIModel.model(by: modelId)?.name ?? modelId)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(textFaint)
-                if let cost = message.responseCost {
-                    Text(String(format: "$%.4f", cost))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+    // MARK: - Code Block (Premium styling)
+    private func codeBlock(_ code: String, language: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(teal)
+                    Text(language ?? "code")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundColor(textMuted)
                 }
+                Spacer()
+                Button {
+                    copyToPasteboard(code)
+                    copiedCode = true
+                } label: {
+                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: copiedCode ? .semibold : .regular))
+                        .foregroundColor(copiedCode ? teal : textMuted)
+                }
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(hex: "F5F5F5"))
 
-            Spacer()
-
-            Button {
-                shareMessage()
-            } label: {
-                Image(systemName: "square.and.arrow.up")
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: 13, weight: .regular, design: .monospaced))
+                    .foregroundColor(textPrimary)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-
-            Button {
-                copyToPasteboard(message.content)
-                copiedMessage = true
-            } label: {
-                Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
-                    .foregroundColor(copiedMessage ? teal : textFaint)
-            }
-            .buttonStyle(.plain)
         }
-        .font(.system(size: 14))
-        .foregroundColor(textFaint)
-        .padding(.top, 2)
+        .background(Color(hex: "FAFAF9"))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.black.opacity(0.06), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    // MARK: - Sources
+    private func sourcesView(_ sources: [Message.Source]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "link.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(teal)
+                Text("Källor")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(textMuted)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(sources) { source in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(source.title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(textPrimary)
+                                .lineLimit(1)
+                            if let snippet = source.snippet {
+                                Text(snippet)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(textMuted)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .frame(width: 140, alignment: .leading)
+                        .padding(10)
+                        .background(Color.white)
+                        .cornerRadius(8)
+                        .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Attachments
+    private func attachmentPill(_ attachments: [Message.Attachment]) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) {
+                showAttachmentList.toggle()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(attachments.count) fil\(attachments.count == 1 ? "" : "er")")
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: showAttachmentList ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundColor(teal)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(teal.opacity(0.1))
+            .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func attachmentDropdown(_ attachments: [Message.Attachment]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(attachments) { att in
+                HStack(spacing: 10) {
+                    Image(systemName: att.fileType.iconName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(teal)
+                        .frame(width: 20)
+                    Text(att.fileName)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundColor(textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                if att.id != attachments.last?.id {
+                    Divider().background(Color.black.opacity(0.06))
+                }
+            }
+        }
+        .frame(maxWidth: 280)
+        .background(Color.white)
+        .cornerRadius(10)
+        .shadow(color: Color.black.opacity(0.1), radius: 12, x: 0, y: 4)
+    }
+
+    // MARK: - Helpers
     private func copyToPasteboard(_ value: String) {
         UIPasteboard.general.string = value
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -603,119 +553,35 @@ struct MessageBubble: View {
         let controller = UIActivityViewController(activityItems: [message.content], applicationActivities: nil)
         root.present(controller, animated: true)
     }
-
-    // MARK: - Sources
-
-    private func sourcesView(_ sources: [Message.Source]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Källor")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(textMuted)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(sources) { source in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(source.title)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(textPrimary)
-                                .lineLimit(1)
-                            if let snippet = source.snippet {
-                                Text(snippet)
-                                    .font(.system(size: 11))
-                                    .foregroundColor(textMuted)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .frame(width: 150)
-                        .padding(10)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.04), radius: 4, x: 0, y: 1)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(Color(hex: "F2F1EE"))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    // MARK: - Attachments
-
-    private func attachmentPill(_ attachments: [Message.Attachment]) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.2)) {
-                showAttachmentList.toggle()
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "paperclip")
-                    .font(.system(size: 13))
-                Text("\(attachments.count) bilagor")
-                    .font(.system(size: 14))
-                Image(systemName: showAttachmentList ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundColor(Color(hex: "333333"))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(Color(hex: "EFEFED"))
-            .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func attachmentDropdown(_ attachments: [Message.Attachment]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(attachments) { att in
-                HStack(spacing: 10) {
-                    Image(systemName: att.fileType.iconName)
-                        .font(.system(size: 16))
-                        .foregroundColor(Color(hex: "555555"))
-                        .frame(width: 20)
-                    Text(att.fileName)
-                        .font(.system(size: 14))
-                        .foregroundColor(textPrimary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                if att.id != attachments.last?.id {
-                    Divider().background(Color.black.opacity(0.06))
-                }
-            }
-        }
-        .frame(maxWidth: 280)
-        .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
-    }
 }
 
+// MARK: - File Type Extension
 extension Message.Attachment.FileType {
     var iconName: String {
         switch self {
-        case .image: return "photo"
-        case .document: return "doc"
+        case .image: return "photo.fill"
+        case .document: return "doc.fill"
         case .code: return "chevron.left.forwardslash.chevron.right"
         case .other: return "paperclip"
         }
     }
 }
 
+// MARK: - Preview
 #Preview {
     ScrollView {
-        VStack(spacing: 12) {
-            MessageBubble(message: Message(role: .user, content: "Vad är SwiftUI?"))
+        VStack(spacing: 16) {
+            MessageBubble(message: Message(role: .user, content: "Vad är SwiftUI och hur bygger man moderna iOS-appar med det?"))
+
             MessageBubble(message: Message(
                 role: .assistant,
-                content: "SwiftUI är Apples moderna ramverk för att bygga användargränssnitt.\n\n```swift\nstruct ContentView: View {\n    var body: some View {\n        Text(\"Hej!\")\n    }\n}\n```",
+                content: "SwiftUI är Apples moderna ramverk för att bygga användargränssnitt på alla Apple-plattformar. Det introducerades 2019 och har blivit standarden för nya iOS-appar.\n\n## Huvudfördelar\n\n- **Deklarativ syntax** - Du beskriver hur UI:t ska se ut, inte hur det ska byggas\n- **Automatisk uppdatering** - SwiftUI uppdaterar automatiskt vyn när data ändras\n- **Crossplattform** - Samma kod för iPhone, iPad, Mac, Watch, TV\n- **Förhandsvisning** - Se ändringar i realtid i Xcode\n\n## Grundläggande struktur\n\n```swift\nstruct ContentView: View {\n    @State private var count = 0\n    \n    var body: some View {\n        VStack(spacing: 20) {\n            Text(\"Räknare: \\(count)\")\n                .font(.title)\n            \n            Button(\"Öka\") {\n                count += 1\n            }\n        }\n        .padding()\n    }\n}\n```\n\n## Bästa praktiker\n\n1. Håll vyer små och fokuserade\n2. Använd @State för lokal data\n3. Använd @ObservedObject för delad data\n4. Undvik att beräkna i body\n5. Använd `.id()` för att tvinga uppdatering när nödvändigt\n\nSwiftUI gör det möjligt att bygga professionella appar snabbare än tidigare!",
                 thinkingSteps: [
                     Message.ThinkingStep(title: "Analyserar frågan", isComplete: true),
-                    Message.ThinkingStep(title: "Formulerar svar", isComplete: true)
-                ]
+                    Message.ThinkingStep(title: "Samlar information", isComplete: true),
+                    Message.ThinkingStep(title: "Strukturerar svar", isComplete: true)
+                ],
+                modelUsed: "gpt-4-turbo"
             ))
         }
         .padding(16)
