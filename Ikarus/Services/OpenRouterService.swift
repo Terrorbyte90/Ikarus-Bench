@@ -155,12 +155,12 @@ class OpenRouterService: ObservableObject {
             stream: true
         )
         let request = try await makeRequest(body: body)
-        
+
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw OpenRouterError.requestFailed(httpResponse.statusCode, "OpenRouter kunde inte starta streamen.")
         }
-        
+
         var latestUsage: OpenRouterUsage?
         var pendingContent = ""
         var pendingThinking = ""
@@ -168,6 +168,7 @@ class OpenRouterService: ObservableObject {
         var lastThinkingFlush = ContinuousClock.now
         let contentFlushInterval: Duration = .milliseconds(85)
         let thinkingFlushInterval: Duration = .milliseconds(160)
+        let decoder = JSONDecoder()
 
         func flushContent(force: Bool = false) async {
             guard !pendingContent.isEmpty else { return }
@@ -199,7 +200,7 @@ class OpenRouterService: ObservableObject {
                     return
                 }
                 if let data = jsonStr.data(using: .utf8),
-                   let chunk = try? JSONDecoder().decode(OpenRouterStreamChunk.self, from: data) {
+                   let chunk = try? decoder.decode(OpenRouterStreamChunk.self, from: data) {
                     if let error = chunk.error {
                         throw OpenRouterError.requestFailed(error.code, error.message)
                     }
@@ -207,11 +208,13 @@ class OpenRouterService: ObservableObject {
                         latestUsage = usage
                     }
                     if let thinking = chunk.choices.first?.delta.thinkingText, !thinking.isEmpty {
-                        pendingThinking += thinking
+                        // Use append(contentsOf:) instead of += for better memory efficiency
+                        pendingThinking.append(contentsOf: thinking)
                         await flushThinking()
                     }
                     if let content = chunk.choices.first?.delta.content {
-                        pendingContent += content
+                        // Use append(contentsOf:) instead of += for better memory efficiency
+                        pendingContent.append(contentsOf: content)
                         await flushContent()
                     }
                 }

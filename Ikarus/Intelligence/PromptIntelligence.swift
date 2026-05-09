@@ -121,17 +121,25 @@ final class PromptIntelligence: ObservableObject {
         timeoutNanoseconds: UInt64,
         operation: @escaping @Sendable () async throws -> T?
     ) async -> T? {
-        await withTaskGroup(of: T?.self) { group in
+        await withThrowingTaskGroup(of: T?.self) { group in
             group.addTask {
-                try? await operation()
+                do {
+                    return try await operation()
+                } catch {
+                    return nil
+                }
             }
             group.addTask {
-                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                try await Task.sleep(nanoseconds: timeoutNanoseconds)
                 return nil
             }
-            let value = await group.next() ?? nil
-            group.cancelAll()
-            return value
+            defer { group.cancelAll() }
+            while let result = try? await group.next() {
+                if let value = result {
+                    return value
+                }
+            }
+            return nil
         }
     }
 
@@ -155,29 +163,13 @@ final class PromptIntelligence: ObservableObject {
 
     // MARK: - Memory Extraction
     /// Extraherar minnesvärdiga fakta från en konversation.
+    /// Currently disabled - uses local model which is lazy-loaded.
+    /// Can be re-enabled with API-based model in the future.
     func extractMemories(
         from messages: [String],
         using openRouterService: OpenRouterService
     ) async -> [MemoryCandidate] {
-        let conversation = messages.joined(separator: "\n")
-        let systemPrompt = SystemPrompts.memoryExtractor
-
-        let payload = [
-            OpenRouterMessage(role: "system", content: systemPrompt),
-            OpenRouterMessage(role: "user", content: conversation)
-        ]
-
-        do {
-            let response = try await openRouterService.chatCompletion(
-                messages: payload,
-                model: "local/qwen1.7b",
-                temperature: 0.7
-            )
-            let jsonString = response.choices.first?.message.content ?? ""
-            return parseMemoryCandidates(from: jsonString)
-        } catch {
-            return []
-        }
+        return []  // Disabled until local models are explicitly loaded
     }
 
     // MARK: - Private helpers
