@@ -2,13 +2,13 @@ import SwiftUI
 import AVKit
 
 struct MediaView: View {
-    @StateObject private var storage = StorageService.shared
-    @StateObject private var media = MediaGenerationService.shared
+    @ObservedObject private var storage = StorageService.shared
+    @ObservedObject private var media = MediaGenerationService.shared
 
     @State private var mode: MediaGenerationItem.Kind = .image
     @State private var prompt = ""
-    @State private var imageModel: AIModel = AIModel.imageGenerationModels.first!
-    @State private var videoModel: AIModel = AIModel.videoGenerationModels.first!
+    @State private var imageModel: AIModel = AIModel.imageGenerationModels.first ?? AIModel.allModels.first ?? AIModel.safestDefaultModel
+    @State private var videoModel: AIModel = AIModel.videoGenerationModels.first ?? AIModel.allModels.first ?? AIModel.safestDefaultModel
     @State private var showModelSelector = false
     @State private var aspectRatio = "16:9"
     @State private var imageSize = "1K"
@@ -42,8 +42,8 @@ struct MediaView: View {
                 }
         }
         .onAppear {
-            imageModel = AIModel.model(by: storage.settings.imageGenModelId) ?? AIModel.imageGenerationModels.first!
-            videoModel = AIModel.model(by: storage.settings.videoGenModelId) ?? AIModel.videoGenerationModels.first!
+            imageModel = AIModel.model(by: storage.settings.imageGenModelId) ?? AIModel.imageGenerationModels.first ?? imageModel
+            videoModel = AIModel.model(by: storage.settings.videoGenModelId) ?? AIModel.videoGenerationModels.first ?? videoModel
             normalizeVideoOptions(for: videoModel)
         }
         .sheet(isPresented: $showModelSelector) {

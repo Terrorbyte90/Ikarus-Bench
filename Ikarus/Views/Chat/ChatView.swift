@@ -998,7 +998,7 @@ private struct ErrorBannerView: View {
 
 // MARK: - AIModel safe default (Bug 3)
 
-private extension AIModel {
+extension AIModel {
     /// Säker fallback om allModels av någon anledning är tom
     static var safestDefaultModel: AIModel {
         AIModel.allModels.first { $0.id == "grok-4.1-fast" }

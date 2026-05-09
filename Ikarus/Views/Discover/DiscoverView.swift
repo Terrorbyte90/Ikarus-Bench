@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DiscoverView: View {
     @StateObject private var newsService = NewsGenerationService.shared
-    @State private var selectedCategory: NewsCategory = NewsCategory.allCategories[0]
+    @State private var selectedCategory: NewsCategory = NewsCategory.allCategories.first ?? NewsCategory(id: "for-you", name: "För dig")
     @State private var showFilterSheet = false
     @State private var selectedArticle: NewsArticle?
     @State private var showArticle = false

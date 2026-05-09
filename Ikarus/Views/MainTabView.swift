@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MainTabView: View {
-    @StateObject private var storage = StorageService.shared
+    @ObservedObject private var storage = StorageService.shared
 
     var body: some View {
         ChatView()
