@@ -55,14 +55,14 @@ struct MediaView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .onChange(of: imageModel) { model in
+        .onChange(of: imageModel) { _, model in
             storage.updateSetting(\.imageGenModelId, value: model.id)
         }
-        .onChange(of: videoModel) { model in
+        .onChange(of: videoModel) { _, model in
             storage.updateSetting(\.videoGenModelId, value: model.id)
             normalizeVideoOptions(for: model)
         }
-        .onChange(of: mode) { newMode in
+        .onChange(of: mode) { _, newMode in
             if newMode == .video {
                 normalizeVideoOptions(for: videoModel)
             }

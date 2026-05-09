@@ -23,14 +23,36 @@ struct AgentChipBar: View {
     }
 
     private func chip(_ agent: AgentMode) -> some View {
-        let isSelected = selectedAgent == agent
-
-        return Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                selectedAgent = agent
-                onAgentChanged?(agent)
+        AgentChip(
+            agent: agent,
+            isSelected: selectedAgent == agent,
+            teal: teal,
+            textMuted: textMuted,
+            onTap: {
+                guard selectedAgent != agent else { return }
+                UISelectionFeedbackGenerator().selectionChanged()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                    selectedAgent = agent
+                    onAgentChanged?(agent)
+                }
             }
-        } label: {
+        )
+    }
+}
+
+// MARK: - AgentChip
+
+private struct AgentChip: View {
+    let agent: AgentMode
+    let isSelected: Bool
+    let teal: Color
+    let textMuted: Color
+    let onTap: () -> Void
+
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: onTap) {
             HStack(spacing: 5) {
                 Image(systemName: agent.icon)
                     .font(.system(size: 12, weight: .medium))
@@ -41,18 +63,19 @@ struct AgentChipBar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(
-                Group {
-                    if isSelected {
-                        Capsule().fill(teal)
-                    } else {
-                        Capsule().fill(Color(hex: "E8E7E3"))
-                    }
-                }
+                Capsule()
+                    .fill(isSelected ? teal : Color(hex: "E8E7E3"))
             )
         }
         .buttonStyle(.plain)
-        .scaleEffect(isSelected ? 1.03 : 1.0)
-        .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isSelected)
+        .scaleEffect(isPressed ? 0.93 : (isSelected ? 1.03 : 1.0))
+        .animation(.spring(response: 0.25, dampingFraction: 0.68), value: isSelected)
+        .animation(.spring(response: 0.2, dampingFraction: 0.65), value: isPressed)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
     }
 }
 

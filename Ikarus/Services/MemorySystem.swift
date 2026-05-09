@@ -72,6 +72,8 @@ final class MemorySystem: ObservableObject {
     @Published private(set) var isExtracting: Bool = false
 
     private let storageKey = "ikarus_memories_v2"
+    // Skyddar mot att flera autoExtract-anrop körs samtidigt
+    private var extractionTask: Task<Void, Never>? = nil
     private var cancellables = Set<AnyCancellable>()
 
     private init() {
@@ -80,8 +82,8 @@ final class MemorySystem: ObservableObject {
 
     // MARK: - CRUD
     func add(_ memory: AppMemory) {
-        // Undvik duplikat baserat på innehåll (fuzzy-match förenklas till exakt här)
-        guard !memories.contains(where: { $0.content.lowercased() == memory.content.lowercased() }) else { return }
+        // Semantisk deduplication: avvisa om innehållet är för likt ett befintligt minne
+        guard !isDuplicate(memory.content) else { return }
         memories.insert(memory, at: 0)
         save()
     }
@@ -119,39 +121,69 @@ final class MemorySystem: ObservableObject {
 
     // MARK: - Kontext-injektion
     /// Returnerar de mest relevanta minnena som systemkontext-sträng.
+    /// Om savedContext finns används den; annars byggs en optimerad sträng från minnena.
     func contextString(limit: Int = 12) -> String {
         let stored = StorageService.shared.settings.contextFile
-        if !stored.isEmpty { return stored }
+        if !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return stored
+        }
         return optimizedContext(limit: limit)
     }
 
+    /// Rankar minnen efter relevans för en given fråga.
+    /// Tar hänsyn till: nyckelordsmatch, tidsfärskhet, användningsfrekvens och förtroende.
     func relevantContext(for query: String, limit: Int = 8) -> String {
         let stored = StorageService.shared.settings.contextFile
-        if !stored.isEmpty {
+        if !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return """
             En sparad kontext kommer här. Om något är relevant för användarens fråga, använd det. Om det inte är relevant behöver du inte bry dig.
             \(stored)
             """
         }
 
-        let q = Set(query
+        guard !memories.isEmpty else { return "" }
+
+        // Tokenisera frågan – ord längre än 2 tecken
+        let queryTokens = Set(query
             .lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { $0.count > 2 })
 
+        let now = Date()
+
         let ranked = memories
-            .map { memory -> (AppMemory, Int) in
+            .map { memory -> (AppMemory, Double) in
                 let content = memory.content.lowercased()
-                let overlap = q.reduce(0) { score, term in
-                    score + (content.contains(term) ? 3 : 0)
+
+                // Nyckelordsmatch: 3 poäng per träff, bonuspoäng om hela frasen matchar
+                let keywordScore = queryTokens.reduce(0.0) { score, term in
+                    score + (content.contains(term) ? 3.0 : 0.0)
                 }
-                let recency = memory.lastUsed == nil ? 0 : 1
-                return (memory, overlap + memory.usageCount + recency)
+                let phraseBonus = content.contains(query.lowercased().prefix(30)) ? 2.0 : 0.0
+
+                // Tidsfärskhet: nyare minnen viktas högre (exponentiell avklingning över 30 dagar)
+                let ageDays = now.timeIntervalSince(memory.timestamp) / 86_400
+                let recencyScore = exp(-ageDays / 30.0) * 5.0  // max 5 poäng för nytt minne
+
+                // Senast använt: bonus om det använts nyligen
+                let lastUsedScore: Double
+                if let lastUsed = memory.lastUsed {
+                    let daysSinceUsed = now.timeIntervalSince(lastUsed) / 86_400
+                    lastUsedScore = exp(-daysSinceUsed / 7.0) * 3.0  // max 3 poäng för nyss använt
+                } else {
+                    lastUsedScore = 0.0
+                }
+
+                // Användningsfrekvens (logaritmisk för att undvika dominans)
+                let usageScore = log(Double(memory.usageCount + 1)) * 2.0
+
+                // Förtroende
+                let confidenceScore = memory.confidence * 2.0
+
+                let total = keywordScore + phraseBonus + recencyScore + lastUsedScore + usageScore + confidenceScore
+                return (memory, total)
             }
-            .sorted { lhs, rhs in
-                if lhs.1 == rhs.1 { return lhs.0.timestamp > rhs.0.timestamp }
-                return lhs.1 > rhs.1
-            }
+            .sorted { $0.1 > $1.1 }
             .prefix(limit)
             .map(\.0)
 
@@ -160,12 +192,14 @@ final class MemorySystem: ObservableObject {
     }
 
     /// Markerar ett minne som använt (ökar räknare).
-    func markUsed(id: String) {
+    @discardableResult
+    func markUsed(id: String) -> Bool {
         markUsed(ids: [id])
     }
 
-    private func markUsed(ids: [String]) {
-        guard !ids.isEmpty else { return }
+    @discardableResult
+    private func markUsed(ids: [String]) -> Bool {
+        guard !ids.isEmpty else { return false }
         let idSet = Set(ids)
         var didUpdate = false
         for idx in memories.indices where idSet.contains(memories[idx].id) {
@@ -173,24 +207,44 @@ final class MemorySystem: ObservableObject {
             memories[idx].lastUsed = Date()
             didUpdate = true
         }
-        if didUpdate {
-            save()
-        }
+        if didUpdate { save() }
+        return didUpdate
     }
 
     // MARK: - Auto-extraktion (körs efter AI-svar)
     /// Analyserar ett AI-svar och extraherar eventuella nya minnen.
+    /// Skyddas mot race conditions via en seriell Task-kö.
     func autoExtract(from assistantResponse: String, userMessage: String) async {
         guard StorageService.shared.settings.memoryEnabled else { return }
+
+        // Avbryt eventuell pågående extraktion (undviker race conditions och duplicat)
+        extractionTask?.cancel()
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performExtraction(assistantResponse: assistantResponse, userMessage: userMessage)
+        }
+        extractionTask = task
+        await task.value
+    }
+
+    private func performExtraction(assistantResponse: String, userMessage: String) async {
+        guard !Task.isCancelled else { return }
+
         isExtracting = true
         defer { isExtracting = false }
 
+        // Försök GPT-OSS-extraktion
         let extracted = await extractWithGPTOSS(userMessage: userMessage, assistantResponse: assistantResponse)
+
+        guard !Task.isCancelled else { return }
+
         if !extracted.isEmpty {
             extracted.forEach { add($0) }
             return
         }
 
+        // Fallback: mönstermatchning
         let triggers: [(pattern: String, category: MemoryCategory)] = [
             ("jobbar som",    .profession),
             ("arbetar med",   .profession),
@@ -236,25 +290,67 @@ final class MemorySystem: ObservableObject {
         if memories.isEmpty, !StorageService.shared.settings.memories.isEmpty {
             memories = StorageService.shared.settings.memories
         }
-        if StorageService.shared.settings.savedContext?.isEmpty ?? true {
+        if StorageService.shared.settings.savedContext?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             StorageService.shared.settings.savedContext = StorageService.clampedContext(optimizedContext(limit: 24))
             StorageService.shared.saveSettings()
         }
     }
 
     private func optimizedContext(limit: Int) -> String {
+        let now = Date()
         let sorted = memories.sorted {
-            let leftScore = $0.usageCount + Int($0.confidence * 10)
-            let rightScore = $1.usageCount + Int($1.confidence * 10)
-            if leftScore == rightScore { return $0.timestamp > $1.timestamp }
+            // Kombinerat score: användning + förtroende + tidsfärskhet
+            let leftAge  = now.timeIntervalSince($0.timestamp) / 86_400
+            let rightAge = now.timeIntervalSince($1.timestamp) / 86_400
+            let leftScore  = Double($0.usageCount) * 2.0 + $0.confidence * 5.0 + exp(-leftAge / 60.0) * 3.0
+            let rightScore = Double($1.usageCount) * 2.0 + $1.confidence * 5.0 + exp(-rightAge / 60.0) * 3.0
             return leftScore > rightScore
         }
         let lines = sorted.prefix(limit).map { "- [\($0.category.rawValue)] \($0.content)" }
         return StorageService.clampedContext(lines.joined(separator: "\n"))
     }
 
+    // MARK: - Semantisk deduplication
+    /// Returnerar true om ett minnets innehåll är semantiskt duplikat av ett befintligt.
+    /// Strategi: normaliserat Jaccard-likhet på token-nivå (billig, ingen API-anrop).
+    private func isDuplicate(_ newContent: String) -> Bool {
+        let newTokens = tokenize(newContent)
+        guard !newTokens.isEmpty else { return false }
+
+        for existing in memories {
+            let existingTokens = tokenize(existing.content)
+            guard !existingTokens.isEmpty else { continue }
+
+            let intersection = newTokens.intersection(existingTokens).count
+            let union = newTokens.union(existingTokens).count
+            let jaccard = Double(intersection) / Double(union)
+
+            // Tröskelvärde 0.65: "gillar Python" och "föredrar Python" = ~0.5 (ej duplikat)
+            // "Användaren gillar Python" och "Gillar Python" = ~0.75 (duplikat)
+            if jaccard >= 0.65 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Tokeniserar en sträng till en mängd meningsbärande ord.
+    private func tokenize(_ text: String) -> Set<String> {
+        let stopwords: Set<String> = ["och", "att", "är", "en", "ett", "det", "de", "som", "med",
+                                       "för", "på", "av", "om", "men", "han", "hon", "den", "till",
+                                       "the", "a", "an", "is", "in", "on", "at", "to", "of", "and"]
+        return Set(
+            text.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count > 2 && !stopwords.contains($0) }
+        )
+    }
+
+    // MARK: - GPT-OSS extraktion
     private func extractWithGPTOSS(userMessage: String, assistantResponse: String) async -> [AppMemory] {
         guard OpenRouterService.shared.isConfigured else { return [] }
+        guard !Task.isCancelled else { return [] }
+
         let prompt = """
         Extrahera bara långsiktiga, användbara minnen om användaren från detta. Spara aldrig tillfälliga kommandon, lösenord, API-nycklar eller vanlig chattbrus.
         Returnera strikt JSON-array:

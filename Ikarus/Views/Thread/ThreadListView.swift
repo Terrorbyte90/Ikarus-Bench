@@ -16,6 +16,8 @@ struct ThreadListView: View {
     @State private var renameTitle = ""
     @State private var selectedThread: ConversationThread?
     @State private var showingChat = false
+    @State private var isPressedLeft = false
+    @State private var isPressedRight = false
 
     private let teal = Color(hex: "2A7A7F")
     private let bg = Color.white
@@ -84,6 +86,7 @@ struct ThreadListView: View {
     private var header: some View {
         HStack {
             Button(action: {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 if let onBack { onBack() }
                 else { onSettings?() }
             }) {
@@ -94,6 +97,13 @@ struct ThreadListView: View {
                     .background(onBack == nil ? Color.clear : Color(hex: "F2F1EE"))
                     .clipShape(Circle())
             }
+            .scaleEffect(isPressedLeft ? 0.90 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedLeft)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in isPressedLeft = true }
+                    .onEnded { _ in isPressedLeft = false }
+            )
 
             Spacer()
 
@@ -104,6 +114,7 @@ struct ThreadListView: View {
             Spacer()
 
             Button(action: {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if let onSettings { onSettings() }
                 else if let onNewThread { onNewThread() }
                 else {
@@ -118,6 +129,13 @@ struct ThreadListView: View {
                     .background(Color(hex: "F2F1EE"))
                     .clipShape(Circle())
             }
+            .scaleEffect(isPressedRight ? 0.90 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedRight)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in isPressedRight = true }
+                    .onEnded { _ in isPressedRight = false }
+            )
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
@@ -159,6 +177,7 @@ struct ThreadListView: View {
                                 }
                             )
                                 .onTapGesture {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     if let onSelectThread { onSelectThread(thread) }
                                     else {
                                         selectedThread = thread

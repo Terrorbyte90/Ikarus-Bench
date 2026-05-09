@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var showingCustomInstructions = false
     @State private var showingMemorySettings = false
     @State private var showingClearDataAlert = false
+    @State private var showingCostTracking = false
 
     @State private var openRouterKey = ""
     @State private var tavilyKey = ""
@@ -78,6 +79,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showingMemorySettings) {
             MemorySettingsView()
+        }
+        .sheet(isPresented: $showingCostTracking) {
+            CostTrackingView()
         }
         .alert("Rensa all data?", isPresented: $showingClearDataAlert) {
             Button("Rensa", role: .destructive) { storage.clearAllData() }
@@ -457,6 +461,15 @@ struct SettingsView: View {
                     .font(.system(size: 14, design: .monospaced))
                     .foregroundColor(Color(hex: "8E8E93"))
             }
+            Divider().padding(.leading, 54)
+            settingsNavigationRow(
+                icon: "chart.bar",
+                iconColor: Color(hex: "FF9F0A"),
+                title: "Detaljerad kostnadsspårning",
+                subtitle: "\(settings.totalMessages) meddelanden totalt"
+            ) {
+                showingCostTracking = true
+            }
         }
     }
 
@@ -464,25 +477,11 @@ struct SettingsView: View {
 
     private var dataSection: some View {
         VStack(spacing: 0) {
-            Button(action: { showingClearDataAlert = true }) {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(hex: "FF3B30").opacity(0.12))
-                            .frame(width: 34, height: 34)
-                        Image(systemName: "trash")
-                            .font(.system(size: 15))
-                            .foregroundColor(Color(hex: "FF3B30"))
-                    }
-                    Text("Rensa all data")
-                        .font(.system(size: 15))
-                        .foregroundColor(Color(hex: "FF3B30"))
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-            }
-            .buttonStyle(.plain)
+            DestructiveRowButton(
+                icon: "trash",
+                title: "Rensa all data",
+                action: { showingClearDataAlert = true }
+            )
         }
     }
 
@@ -540,33 +539,15 @@ struct SettingsView: View {
         subtitle: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(iconColor.opacity(0.12))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: icon)
-                        .font(.system(size: 15))
-                        .foregroundColor(iconColor)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15))
-                        .foregroundColor(textPrimary)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(textFaint)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(textFaint)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-        }
-        .buttonStyle(.plain)
+        NavigationRowButton(
+            icon: icon,
+            iconColor: iconColor,
+            title: title,
+            subtitle: subtitle,
+            textPrimary: textPrimary,
+            textFaint: textFaint,
+            action: action
+        )
     }
 
     private func modelName(_ id: String) -> String {
@@ -666,6 +647,103 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - DestructiveRowButton
+
+private struct DestructiveRowButton: View {
+    let icon: String
+    let title: String
+    let action: () -> Void
+
+    @State private var isPressed = false
+    private let red = Color(hex: "FF3B30")
+
+    var body: some View {
+        Button(action: {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            action()
+        }) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(red.opacity(0.12))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: icon)
+                        .font(.system(size: 15))
+                        .foregroundColor(red)
+                }
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(red)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.97 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressed)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
+    }
+}
+
+// MARK: - NavigationRowButton
+
+private struct NavigationRowButton: View {
+    let icon: String
+    let iconColor: Color
+    let title: String
+    let subtitle: String
+    let textPrimary: Color
+    let textFaint: Color
+    let action: () -> Void
+
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        }) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(iconColor.opacity(0.12))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: icon)
+                        .font(.system(size: 15))
+                        .foregroundColor(iconColor)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15))
+                        .foregroundColor(textPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(textFaint)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(textFaint)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.98 : 1.0)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isPressed)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
     }
 }
 

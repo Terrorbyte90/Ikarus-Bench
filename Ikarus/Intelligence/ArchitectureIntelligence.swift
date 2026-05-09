@@ -222,12 +222,15 @@ final class ArchitectureIntelligence: ObservableObject {
         }
 
         // Suggestion 2: Missing layer
+        let hasBusinessLayer = detectedArchitecture.contains { $0.layer == .business }
         let hasPresentationLayer = detectedArchitecture.contains { $0.layer == .presentation }
         let hasDataLayer = detectedArchitecture.contains { $0.layer == .data }
-        let hasBusinessLayer = detectedArchitecture.contains { $0.layer == .business }
 
         if !hasBusinessLayer {
             suggestions.append("Saknar Business Logic layer. Extrahera logik från Views till Services.")
+        }
+        if hasPresentationLayer && !hasDataLayer {
+            suggestions.append("Saknar Data layer. Överväg att extrahera dataåtkomst till egna typer.")
         }
 
         // Suggestion 3: Single responsibility

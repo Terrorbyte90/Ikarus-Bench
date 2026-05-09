@@ -18,6 +18,7 @@ struct ThemeToggle: View {
             ForEach(options, id: \.0.rawValue) { option, label, icon in
                 let isSelected = theme == option
                 Button(action: {
+                    UISelectionFeedbackGenerator().selectionChanged()
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         theme = option
                     }

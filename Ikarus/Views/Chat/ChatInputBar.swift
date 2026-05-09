@@ -12,6 +12,11 @@ struct ChatInputBar: View {
     let onSend: () -> Void
 
     @State private var showAttachments = false
+    @State private var isPressedSend = false
+    @State private var isPressedPlus = false
+    @State private var isPressedModel = false
+    @State private var isPressedParams = false
+    @State private var isPressedVoice = false
 
     private let teal = Color(hex: "2A7A7F")
     private let voiceTeal = Color(hex: "38686A")
@@ -38,7 +43,10 @@ struct ChatInputBar: View {
                 .padding(.bottom, text.isEmpty ? 10 : 8)
 
             HStack(spacing: 8) {
-                Button(action: { showAttachments = true }) {
+                Button(action: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showAttachments = true
+                }) {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .medium))
@@ -56,14 +64,34 @@ struct ChatInputBar: View {
                         }
                     }
                 }
+                .scaleEffect(isPressedPlus ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedPlus)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in isPressedPlus = true }
+                        .onEnded { _ in isPressedPlus = false }
+                )
 
-                Button(action: { showModelSelector = true }) {
+                Button(action: {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    showModelSelector = true
+                }) {
                     ModelIconView(model: selectedModel, size: 34)
                 }
+                .scaleEffect(isPressedModel ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedModel)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in isPressedModel = true }
+                        .onEnded { _ in isPressedModel = false }
+                )
 
                 Spacer()
 
-                Button(action: onParams) {
+                Button(action: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onParams()
+                }) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16))
                         .foregroundColor(Color(hex: "3A3A3C"))
@@ -71,9 +99,19 @@ struct ChatInputBar: View {
                         .background(Color(hex: "F2F2F2"))
                         .clipShape(Circle())
                 }
+                .scaleEffect(isPressedParams ? 0.92 : 1.0)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedParams)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in isPressedParams = true }
+                        .onEnded { _ in isPressedParams = false }
+                )
 
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button(action: { showVoiceMode = true }) {
+                    Button(action: {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        showVoiceMode = true
+                    }) {
                         Image(systemName: "mic")
                             .font(.system(size: 16))
                             .foregroundColor(Color(hex: "3A3A3C"))
@@ -81,18 +119,40 @@ struct ChatInputBar: View {
                             .background(Color(hex: "F2F2F2"))
                             .clipShape(Circle())
                     }
+                    .scaleEffect(isPressedVoice ? 0.92 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressedVoice)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in isPressedVoice = true }
+                            .onEnded { _ in isPressedVoice = false }
+                    )
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
 
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up")
+                Button(action: {
+                    if canSend {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onSend()
+                    }
+                }) {
+                    Image(systemName: isGenerating ? "stop.fill" : "arrow.up")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 34, height: 34)
                         .background(canSend ? teal : voiceTeal.opacity(0.65))
                         .clipShape(Circle())
+                        .animation(.spring(response: 0.28, dampingFraction: 0.7), value: canSend)
                 }
+                .scaleEffect(isPressedSend ? 0.88 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressedSend)
                 .disabled(!canSend)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in if canSend { isPressedSend = true } }
+                        .onEnded { _ in isPressedSend = false }
+                )
             }
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: text.isEmpty)
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }

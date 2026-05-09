@@ -4,10 +4,21 @@ struct NewsCard: View {
     let article: NewsArticle
     var onTap: (() -> Void)? = nil
 
+    @State private var isPressed = false
+    @Environment(\.colorScheme) private var colorScheme
+
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
+
+    private var cardBackground: Color {
+        colorScheme == .dark ? Color(hex: "1C1C1E") : .white
+    }
+
+    private var placeholderBackground: Color {
+        colorScheme == .dark ? Color(hex: "2C2C2E") : Color(hex: "F2F1EE")
+    }
 
     var body: some View {
         Button(action: { onTap?() }) {
@@ -47,7 +58,7 @@ struct NewsCard: View {
 
                     Text(article.title)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(textPrimary)
+                        .foregroundColor(colorScheme == .dark ? Color(hex: "E5E5EA") : textPrimary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -72,23 +83,32 @@ struct NewsCard: View {
                 }
                 .padding(14)
             }
-            .background(Color.white)
+            .background(cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: Color.black.opacity(0.05), radius: 8, x: 0, y: 2)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.05), radius: 8, x: 0, y: 2)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.06 : 0), lineWidth: 1)
+            )
+            .scaleEffect(isPressed ? 0.97 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isPressed)
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
     }
 
     private var imagePlaceholder: some View {
         ZStack {
-            Rectangle()
-                .fill(Color(hex: "F2F1EE"))
+            placeholderBackground
                 .frame(height: 180)
             Image(systemName: "photo")
                 .font(.system(size: 32))
                 .foregroundColor(Color(hex: "D1D1D6"))
         }
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 16, style: .continuous))
     }
 }
 
@@ -97,10 +117,21 @@ struct NewsCardCompact: View {
     let article: NewsArticle
     var onTap: (() -> Void)? = nil
 
+    @State private var isPressed = false
+    @Environment(\.colorScheme) private var colorScheme
+
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
+
+    private var cardBackground: Color {
+        colorScheme == .dark ? Color(hex: "1C1C1E") : .white
+    }
+
+    private var thumbnailBackground: Color {
+        colorScheme == .dark ? Color(hex: "2C2C2E") : Color(hex: "F2F1EE")
+    }
 
     var body: some View {
         Button(action: { onTap?() }) {
@@ -112,11 +143,11 @@ struct NewsCardCompact: View {
                             if case .success(let img) = phase {
                                 img.resizable().aspectRatio(contentMode: .fill)
                             } else {
-                                Color(hex: "F2F1EE")
+                                thumbnailBackground
                             }
                         }
                     } else {
-                        Color(hex: "F2F1EE")
+                        thumbnailBackground
                     }
                 }
                 .frame(width: 72, height: 72)
@@ -131,7 +162,7 @@ struct NewsCardCompact: View {
 
                     Text(article.title)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(textPrimary)
+                        .foregroundColor(colorScheme == .dark ? Color(hex: "E5E5EA") : textPrimary)
                         .lineLimit(3)
 
                     Text(article.timeAgoDisplay)
@@ -142,11 +173,22 @@ struct NewsCardCompact: View {
                 Spacer()
             }
             .padding(12)
-            .background(Color.white)
+            .background(cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 1)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.0 : 0.04), radius: 6, x: 0, y: 1)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.06 : 0), lineWidth: 1)
+            )
+            .scaleEffect(isPressed ? 0.97 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isPressed)
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
     }
 }
 

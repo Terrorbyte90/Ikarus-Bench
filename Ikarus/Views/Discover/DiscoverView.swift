@@ -9,12 +9,15 @@ struct DiscoverView: View {
     @State private var selectedCategories: Set<String> = []
     @State private var sortByRecent = true
     @State private var isLoading = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private let teal = Color(hex: "2A7A7F")
-    private let bg = Color(hex: "F9F9F9")
+    private var bg: Color { colorScheme == .dark ? Color(hex: "111111") : Color(hex: "F9F9F9") }
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
+    private var skeletonFill: Color { colorScheme == .dark ? Color(hex: "2C2C2E") : Color(hex: "E8E7E3") }
+    private var cardBg: Color { colorScheme == .dark ? Color(hex: "1C1C1E") : .white }
 
     private var displayedArticles: [NewsArticle] {
         var articles = newsService.articles
@@ -25,8 +28,15 @@ struct DiscoverView: View {
         }
 
         // Additional category filters from FilterSheet
+        // selectedCategories holds category IDs (e.g. "tech-science"), so we
+        // map the article's category name back to its ID for comparison.
         if !selectedCategories.isEmpty {
-            articles = articles.filter { selectedCategories.contains($0.category.lowercased()) }
+            articles = articles.filter { article in
+                let articleCategoryId = NewsCategory.allCategories
+                    .first { $0.name == article.category }?.id
+                    ?? article.category.lowercased().replacingOccurrences(of: " ", with: "-")
+                return selectedCategories.contains(articleCategoryId)
+            }
         }
 
         // Sort
@@ -72,7 +82,7 @@ struct DiscoverView: View {
             .task {
                 await loadArticles()
             }
-            .onChange(of: selectedCategory) { _ in
+            .onChange(of: selectedCategory) { _, _ in
                 Task { await loadArticles() }
             }
             .refreshable {
@@ -152,33 +162,82 @@ struct DiscoverView: View {
     private var loadingState: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 12) {
-                ForEach(0..<5, id: \.self) { _ in
-                    skeletonCard
+                skeletonFullCard
+                ForEach(0..<4, id: \.self) { _ in
+                    skeletonCompactCard
                 }
             }
             .padding(.horizontal, 16)
+            .padding(.top, 4)
         }
     }
 
-    private var skeletonCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(hex: "E8E7E3"))
-                .frame(height: 160)
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(hex: "E8E7E3"))
-                .frame(height: 14)
-                .padding(.horizontal, 14)
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(hex: "E8E7E3"))
-                .frame(height: 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .opacity(0.6)
+    private var skeletonFullCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RoundedRectangle(cornerRadius: 0)
+                .fill(skeletonFill)
+                .frame(height: 180)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(skeletonFill)
+                        .frame(width: 80, height: 10)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(skeletonFill)
+                        .frame(width: 50, height: 10)
+                }
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(skeletonFill)
+                    .frame(height: 16)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(skeletonFill)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 16)
+                    .opacity(0.7)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(skeletonFill)
+                    .frame(maxWidth: 200)
+                    .frame(height: 12)
+                    .opacity(0.5)
+            }
+            .padding(14)
         }
-        .padding(.bottom, 14)
-        .background(Color.white)
+        .background(cardBg)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.04), radius: 8, x: 0, y: 2)
+        .shimmering()
+    }
+
+    private var skeletonCompactCard: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(skeletonFill)
+                .frame(width: 72, height: 72)
+            VStack(alignment: .leading, spacing: 7) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(skeletonFill)
+                    .frame(width: 60, height: 10)
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(skeletonFill)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 13)
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(skeletonFill)
+                    .frame(maxWidth: 140)
+                    .frame(height: 13)
+                    .opacity(0.6)
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(skeletonFill)
+                    .frame(width: 45, height: 10)
+                    .opacity(0.4)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.03), radius: 6, x: 0, y: 1)
         .shimmering()
     }
 
@@ -187,17 +246,30 @@ struct DiscoverView: View {
     private var emptyState: some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: "newspaper")
+            Image(systemName: newsService.lastError != nil ? "exclamationmark.triangle" : "newspaper")
                 .font(.system(size: 44))
-                .foregroundColor(Color(hex: "D1D1D6"))
-            Text("Inga nyheter här")
+                .foregroundColor(newsService.lastError != nil ? Color(hex: "F0A500").opacity(0.7) : Color(hex: "D1D1D6"))
+            Text(newsService.lastError != nil ? "Kunde inte hämta nyheter" : "Inga nyheter här")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(textMuted)
-            Text(newsService.lastError ?? "Prova en annan kategori eller dra för att uppdatera")
+            Text(newsService.lastError ?? "Prova en annan kategori eller dra ner för att uppdatera")
                 .font(.system(size: 14))
                 .foregroundColor(textFaint)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
+            if newsService.lastError != nil {
+                Button(action: {
+                    Task { await loadArticles(forceRefresh: true) }
+                }) {
+                    Text("Försök igen")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 9)
+                        .background(teal)
+                        .clipShape(Capsule())
+                }
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -217,12 +289,15 @@ struct DiscoverView: View {
 struct ArticleDetailView: View {
     let article: NewsArticle
     @Environment(\.dismiss) var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     private let teal = Color(hex: "2A7A7F")
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted = Color(hex: "8E8E93")
     private let textFaint = Color(hex: "BCBCBE")
-    private let bg = Color(hex: "F9F9F9")
+    private var bg: Color { colorScheme == .dark ? Color(hex: "111111") : Color(hex: "F9F9F9") }
+    private var titleColor: Color { colorScheme == .dark ? Color(hex: "E5E5EA") : Color(hex: "1A1A1A") }
+    private var contentColor: Color { colorScheme == .dark ? Color(hex: "D1D1D6") : Color(hex: "1A1A1A") }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -261,7 +336,7 @@ struct ArticleDetailView: View {
                         // Title
                         Text(article.title)
                             .font(.system(size: 22, weight: .bold))
-                            .foregroundColor(textPrimary)
+                            .foregroundColor(titleColor)
                             .fixedSize(horizontal: false, vertical: true)
 
                         // Ingress
@@ -275,7 +350,7 @@ struct ArticleDetailView: View {
                         // Content
                         Text(article.content)
                             .font(.system(size: 15))
-                            .foregroundColor(textPrimary)
+                            .foregroundColor(contentColor)
                             .fixedSize(horizontal: false, vertical: true)
                             .lineSpacing(4)
 
@@ -286,13 +361,30 @@ struct ArticleDetailView: View {
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(textMuted)
                                 ForEach(article.sources, id: \.url) { source in
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "link")
-                                            .font(.system(size: 11))
-                                            .foregroundColor(teal)
-                                        Text(source.name)
-                                            .font(.system(size: 13))
-                                            .foregroundColor(teal)
+                                    if let url = URL(string: source.url) {
+                                        Link(destination: url) {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: "arrow.up.right.square")
+                                                    .font(.system(size: 11))
+                                                    .foregroundColor(teal)
+                                                Text(source.name)
+                                                    .font(.system(size: 13))
+                                                    .foregroundColor(teal)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                            }
+                                        }
+                                    } else {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "link")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(teal)
+                                            Text(source.name)
+                                                .font(.system(size: 13))
+                                                .foregroundColor(teal)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
                                     }
                                 }
                             }
@@ -315,23 +407,31 @@ struct ArticleDetailView: View {
 
 struct ShimmerModifier: ViewModifier {
     @State private var phase: CGFloat = -1
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let shimmerColor = colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.white.opacity(0.55)
+
         content
             .overlay(
                 GeometryReader { geo in
                     LinearGradient(
-                        colors: [.clear, Color.white.opacity(0.5), .clear],
+                        colors: [.clear, shimmerColor, .clear],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
                     .frame(width: geo.size.width * 2)
-                    .offset(x: geo.size.width * phase)
-                    .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: phase)
+                    .offset(x: geo.size.width * (phase - 1))
+                    .animation(.linear(duration: 1.5).repeatForever(autoreverses: false), value: phase)
                 }
                 .clipped()
             )
-            .onAppear { phase = 1 }
+            .onAppear {
+                guard phase == -1 else { return }
+                phase = 2
+            }
     }
 }
 

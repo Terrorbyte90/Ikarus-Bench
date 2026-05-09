@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 // MARK: - VoiceModeView
 /// Helskärms röstläge med animerad waveform, live-transkription och teal IkarusOrb.
@@ -6,9 +7,16 @@ struct VoiceModeView: View {
     @Environment(\.dismiss) var dismiss
     @Binding var isActive: Bool
     @StateObject private var gemini = GeminiService.shared
+    @StateObject private var elevenLabs = ElevenLabsService.shared
 
-    enum VoiceState {
-        case idle, listening, processing, speaking
+    // MARK: Voice State
+    enum VoiceState: Equatable {
+        case idle
+        case requestingPermission
+        case listening
+        case processing
+        case speaking
+        case error(String)
     }
 
     @State private var voiceState: VoiceState = .idle
@@ -19,16 +27,19 @@ struct VoiceModeView: View {
     @State private var waveTimer: Timer? = nil
     @State private var historyMessages: [VoiceMessage] = []
     @State private var lastUserText = ""
+    @State private var currentTask: Task<Void, Never>? = nil
 
     private let teal        = Color(hex: "2A7A7F")
     private let bg          = Color(hex: "F9F9F9")
     private let textPrimary = Color(hex: "1A1A1A")
     private let textMuted   = Color(hex: "8E8E93")
     private let textFaint   = Color(hex: "BCBCBE")
+    private let errorColor  = Color(hex: "FF3B30")
 
     var body: some View {
         ZStack {
             bg.ignoresSafeArea()
+
             VStack(spacing: 0) {
                 topBar
                 Spacer()
@@ -40,8 +51,12 @@ struct VoiceModeView: View {
                 controlRow.padding(.bottom, 40)
             }
         }
-        .onAppear { startListening() }
-        .onDisappear { stopAll() }
+        .onAppear {
+            requestMicrophoneAndStart()
+        }
+        .onDisappear {
+            stopAll()
+        }
     }
 
     // MARK: - Top Bar
@@ -57,12 +72,19 @@ struct VoiceModeView: View {
             Text(stateLabel)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(stateColor)
-                .animation(.easeInOut(duration: 0.3), value: voiceState)
+                .animation(.easeInOut(duration: 0.3), value: stateLabel)
             Spacer()
-            Button { startListening() } label: {
+            Button {
+                // Only allow retry from error or idle
+                if case .error = voiceState { requestMicrophoneAndStart() }
+                else if voiceState == .idle { requestMicrophoneAndStart() }
+            } label: {
                 Image(systemName: "arrow.clockwise.circle")
                     .font(.system(size: 18))
-                    .foregroundColor(textFaint)
+                    .foregroundColor(
+                        (voiceState == .idle || { if case .error = voiceState { return true }; return false }())
+                            ? textMuted : textFaint
+                    )
                     .frame(width: 44, height: 44)
             }
         }
@@ -79,8 +101,8 @@ struct VoiceModeView: View {
                     .fill(
                         RadialGradient(
                             colors: [
-                                teal.opacity(voiceState == .listening ? 0.14 : 0.06),
-                                teal.opacity(0.03),
+                                orbGlowColor.opacity(voiceState == .listening ? 0.14 : 0.06),
+                                orbGlowColor.opacity(0.03),
                                 Color.clear
                             ],
                             center: .center,
@@ -91,7 +113,7 @@ struct VoiceModeView: View {
                     .frame(width: 240, height: 240)
                     .scaleEffect(orbPulse ? 1.08 : 0.96)
                     .animation(
-                        voiceState == .listening
+                        (voiceState == .listening || voiceState == .speaking)
                             ? .easeInOut(duration: 3.2).repeatForever(autoreverses: true)
                             : .easeOut(duration: 0.4),
                         value: orbPulse
@@ -102,9 +124,9 @@ struct VoiceModeView: View {
                     .stroke(
                         LinearGradient(
                             colors: [
-                                teal.opacity(voiceState == .listening ? 0.30 : 0.15),
-                                teal.opacity(0.08),
-                                teal.opacity(voiceState == .listening ? 0.30 : 0.15)
+                                orbGlowColor.opacity(voiceState == .listening ? 0.30 : 0.15),
+                                orbGlowColor.opacity(0.08),
+                                orbGlowColor.opacity(voiceState == .listening ? 0.30 : 0.15)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -114,27 +136,27 @@ struct VoiceModeView: View {
                     .frame(width: 160, height: 160)
                     .scaleEffect(orbPulse ? 1.04 : 0.98)
                     .animation(
-                        voiceState == .listening
+                        (voiceState == .listening || voiceState == .speaking)
                             ? .easeInOut(duration: 2.6).repeatForever(autoreverses: true).delay(0.3)
                             : .easeOut(duration: 0.4),
                         value: orbPulse
                     )
 
-                // Main orb — living sphere
+                // Main orb
                 Circle()
                     .fill(
                         LinearGradient(
-                            colors: [Color(hex: "4AB0B6"), Color(hex: "1A5A5F")],
+                            colors: orbGradientColors,
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     .frame(width: 88, height: 88)
                     .scaleEffect(orbScale)
-                    .shadow(color: teal.opacity(0.3), radius: 20, x: 0, y: 6)
+                    .shadow(color: orbGlowColor.opacity(0.3), radius: 20, x: 0, y: 6)
                     .animation(.spring(response: 0.3, dampingFraction: 0.6), value: orbScale)
 
-                // Inner highlight — gives the sphere depth
+                // Inner highlight — sphere depth
                 Circle()
                     .fill(
                         RadialGradient(
@@ -148,44 +170,71 @@ struct VoiceModeView: View {
                     .offset(x: -8, y: -10)
                     .allowsHitTesting(false)
 
-                // Ikarus letter — replaces mic/waveform icon
-                if voiceState == .processing {
-                    ProgressView()
-                        .scaleEffect(1.2)
-                        .tint(.white.opacity(0.92))
-                } else {
-                    Text("ι")
-                        .font(.system(size: 36, weight: .regular))
-                        .foregroundColor(.white.opacity(0.92))
-                }
+                // Center icon/indicator
+                orbCenterContent
             }
 
-            // Waveform bars — refined
-            HStack(spacing: 4) {
-                ForEach(0..<amplitudes.count, id: \.self) { i in
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    teal.opacity(0.35 + Double(amplitudes[i]) * 0.55),
-                                    teal.opacity(0.15 + Double(amplitudes[i]) * 0.35)
-                                ],
-                                startPoint: .bottom,
-                                endPoint: .top
-                            )
-                        )
-                        .frame(width: 3, height: max(4, amplitudes[i] * 48))
-                        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: amplitudes[i])
-                }
-            }
-            .frame(height: 52)
+            // Waveform bars
+            waveformView
         }
+    }
+
+    @ViewBuilder
+    private var orbCenterContent: some View {
+        switch voiceState {
+        case .processing:
+            ProgressView()
+                .scaleEffect(1.2)
+                .tint(.white.opacity(0.92))
+        case .error:
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+        default:
+            Text("ι")
+                .font(.system(size: 36, weight: .regular))
+                .foregroundColor(.white.opacity(0.92))
+        }
+    }
+
+    private var waveformView: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<amplitudes.count, id: \.self) { i in
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                orbGlowColor.opacity(0.35 + Double(amplitudes[i]) * 0.55),
+                                orbGlowColor.opacity(0.15 + Double(amplitudes[i]) * 0.35)
+                            ],
+                            startPoint: .bottom,
+                            endPoint: .top
+                        )
+                    )
+                    .frame(width: 3, height: max(4, amplitudes[i] * 48))
+                    .animation(.spring(response: 0.25, dampingFraction: 0.65), value: amplitudes[i])
+            }
+        }
+        .frame(height: 52)
     }
 
     // MARK: - Transcript
     private var transcriptSection: some View {
         VStack(spacing: 8) {
-            if !liveText.isEmpty {
+            if case .error(let msg) = voiceState {
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(errorColor)
+                        .font(.system(size: 20))
+                    Text(msg)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(errorColor)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                }
+                .padding(.horizontal, 32)
+                .transition(.opacity)
+            } else if !liveText.isEmpty {
                 Text(liveText)
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(textPrimary)
@@ -194,14 +243,28 @@ struct VoiceModeView: View {
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.2), value: liveText)
             } else {
-                Text(voiceState == .idle ? "Tryck för att prata" : "Lyssnar...")
+                Text(placeholderText)
                     .font(.system(size: 16))
                     .foregroundColor(textFaint)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 32)
-        .frame(minHeight: 72)
+        .frame(minHeight: 80)
+        .animation(.easeInOut(duration: 0.25), value: voiceState == .idle)
+    }
+
+    private var placeholderText: String {
+        switch voiceState {
+        case .idle:               return "Tryck på mikrofonen för att prata"
+        case .requestingPermission: return "Begär tillstånd..."
+        case .listening:          return "Lyssnar..."
+        case .processing:         return "Tänker..."
+        case .speaking:           return "Svarar..."
+        case .error:              return ""
+        }
     }
 
     // MARK: - History
@@ -238,27 +301,64 @@ struct VoiceModeView: View {
     // MARK: - Control Row
     private var controlRow: some View {
         HStack(spacing: 36) {
-            controlButton(icon: "mic.slash", label: "Stum", color: textMuted, bg: Color(hex: "E8E7E3")) {}
+            // Mute button (placeholder – no-op for now)
+            controlButton(
+                icon: "mic.slash",
+                label: "Stum",
+                color: textMuted,
+                bg: Color(hex: "E8E7E3"),
+                action: {}
+            )
 
-            Button { toggleListening() } label: {
+            // Main mic / stop button
+            Button { handleMainButtonTap() } label: {
                 ZStack {
                     Circle()
-                        .fill(voiceState == .listening ? teal : Color(hex: "E8E7E3"))
+                        .fill(mainButtonColor)
                         .frame(width: 72, height: 72)
-                        .shadow(color: voiceState == .listening ? teal.opacity(0.4) : .clear, radius: 14, x: 0, y: 4)
-                    Image(systemName: voiceState == .listening ? "stop.fill" : "mic.fill")
+                        .shadow(
+                            color: voiceState == .listening ? teal.opacity(0.4) : .clear,
+                            radius: 14, x: 0, y: 4
+                        )
+                    // Pulse ring when listening
+                    if voiceState == .listening {
+                        Circle()
+                            .stroke(teal.opacity(0.35), lineWidth: 2)
+                            .frame(width: 72, height: 72)
+                            .scaleEffect(orbPulse ? 1.25 : 1.0)
+                            .opacity(orbPulse ? 0 : 0.6)
+                            .animation(
+                                .easeOut(duration: 1.2).repeatForever(autoreverses: false),
+                                value: orbPulse
+                            )
+                    }
+                    Image(systemName: mainButtonIcon)
                         .font(.system(size: 26))
                         .foregroundColor(voiceState == .listening ? .white : textPrimary)
                 }
             }
             .buttonStyle(.plain)
+            .disabled(voiceState == .processing || voiceState == .requestingPermission)
 
-            controlButton(icon: "phone.down.fill", label: "Avsluta", color: Color(hex: "FF3B30"), bg: Color(hex: "FF3B30").opacity(0.12)) { dismissVoice() }
+            // End call button
+            controlButton(
+                icon: "phone.down.fill",
+                label: "Avsluta",
+                color: Color(hex: "FF3B30"),
+                bg: Color(hex: "FF3B30").opacity(0.12),
+                action: { dismissVoice() }
+            )
         }
         .padding(.top, 20)
     }
 
-    private func controlButton(icon: String, label: String, color: Color, bg: Color, action: @escaping () -> Void) -> some View {
+    private func controlButton(
+        icon: String,
+        label: String,
+        color: Color,
+        bg: Color,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 ZStack {
@@ -271,71 +371,192 @@ struct VoiceModeView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - State Labels
+    // MARK: - Dynamic Styling
+    private var orbGlowColor: Color {
+        switch voiceState {
+        case .speaking: return Color(hex: "34C759")
+        case .error:    return errorColor
+        default:        return teal
+        }
+    }
+
+    private var orbGradientColors: [Color] {
+        switch voiceState {
+        case .speaking:
+            return [Color(hex: "5BDA75"), Color(hex: "1E7A34")]
+        case .error:
+            return [Color(hex: "FF6B6B"), Color(hex: "CC2200")]
+        default:
+            return [Color(hex: "4AB0B6"), Color(hex: "1A5A5F")]
+        }
+    }
+
+    private var mainButtonColor: Color {
+        switch voiceState {
+        case .listening:  return teal
+        case .processing: return Color(hex: "E8E7E3")
+        default:          return Color(hex: "E8E7E3")
+        }
+    }
+
+    private var mainButtonIcon: String {
+        switch voiceState {
+        case .listening:  return "stop.fill"
+        case .processing: return "ellipsis"
+        case .speaking:   return "stop.fill"
+        default:          return "mic.fill"
+        }
+    }
+
     private var stateLabel: String {
         switch voiceState {
-        case .idle:       return "Röstläge"
-        case .listening:  return "Lyssnar"
-        case .processing: return "Tänker..."
-        case .speaking:   return "Svarar"
+        case .idle:                 return "Röstläge"
+        case .requestingPermission: return "Tillstånd..."
+        case .listening:            return "Lyssnar"
+        case .processing:           return "Tänker..."
+        case .speaking:             return "Svarar"
+        case .error:                return "Fel"
         }
     }
 
     private var stateColor: Color {
         switch voiceState {
-        case .idle:       return textFaint
-        case .listening:  return teal
-        case .processing: return Color(hex: "FF9F0A")
-        case .speaking:   return Color(hex: "34C759")
+        case .idle:                 return textFaint
+        case .requestingPermission: return textMuted
+        case .listening:            return teal
+        case .processing:           return Color(hex: "FF9F0A")
+        case .speaking:             return Color(hex: "34C759")
+        case .error:                return errorColor
         }
     }
 
-    // MARK: - Logic
-    private func startListening() {
-        Task {
-            do {
-                try await gemini.startRecording()
-            } catch {
-                liveText = error.localizedDescription
+    // MARK: - Permission + Start
+    private func requestMicrophoneAndStart() {
+        voiceState = .requestingPermission
+
+        AVAudioApplication.requestRecordPermission { granted in
+            DispatchQueue.main.async {
+                if granted {
+                    self.startListening()
+                } else {
+                    withAnimation {
+                        self.voiceState = .error(
+                            "Mikrofonåtkomst nekades.\nGå till Inställningar → Ikarus → Mikrofon och aktivera åtkomst."
+                        )
+                    }
+                }
             }
         }
-        voiceState = .listening
-        orbPulse = true
-        orbScale = 1.08
-        startWaveAnimation()
     }
 
-    private func toggleListening() {
-        if voiceState == .listening {
+    // MARK: - Listening
+    private func startListening() {
+        currentTask?.cancel()
+        currentTask = Task {
+            do {
+                try await gemini.startRecording()
+                guard !Task.isCancelled else { return }
+                withAnimation {
+                    voiceState = .listening
+                    orbPulse = true
+                    orbScale = 1.08
+                    liveText = ""
+                }
+                startWaveAnimation()
+            } catch {
+                guard !Task.isCancelled else { return }
+                withAnimation {
+                    voiceState = .error(friendlyError(error))
+                    orbPulse = false
+                    orbScale = 1.0
+                }
+                stopWaveAnimation()
+            }
+        }
+    }
+
+    private func handleMainButtonTap() {
+        switch voiceState {
+        case .listening:
+            stopAndProcess()
+        case .speaking:
+            // Interrupt AI speech, go back to listening
+            elevenLabs.stopSpeaking()
             stopWaveAnimation()
+            startListening()
+        case .idle, .error:
+            requestMicrophoneAndStart()
+        default:
+            break
+        }
+    }
+
+    private func stopAndProcess() {
+        stopWaveAnimation()
+        withAnimation {
             orbScale = 1.0
             orbPulse = false
             voiceState = .processing
             liveText = "Transkriberar..."
-            Task {
-                do {
-                    let userText = try await gemini.stopRecording()
-                    lastUserText = userText
-                    historyMessages.append(VoiceMessage(text: userText, isUser: true))
-                    liveText = "Tänker..."
-                    let answer = try await gemini.generateVoiceAnswer(userText: userText)
+        }
+
+        currentTask?.cancel()
+        currentTask = Task {
+            do {
+                let userText = try await gemini.stopRecording()
+                guard !Task.isCancelled else { return }
+
+                withAnimation { liveText = userText.isEmpty ? "..." : userText }
+                historyMessages.append(VoiceMessage(text: userText, isUser: true))
+
+                withAnimation { liveText = "Tänker..." }
+                let answer = try await gemini.generateVoiceAnswer(userText: userText)
+                guard !Task.isCancelled else { return }
+
+                // Switch to speaking state and show the answer text
+                withAnimation {
                     voiceState = .speaking
                     liveText = answer
-                    startWaveAnimation(intensity: 0.6)
-                    historyMessages.append(VoiceMessage(text: answer, isUser: false))
-                    await MemorySystem.shared.autoExtract(from: answer, userMessage: userText)
-                    try? await Task.sleep(nanoseconds: 2_200_000_000)
-                    stopWaveAnimation()
-                    startListening()
-                    liveText = ""
-                } catch {
-                    stopWaveAnimation()
-                    voiceState = .idle
-                    liveText = error.localizedDescription
+                }
+                startWaveAnimation(intensity: 0.55)
+                historyMessages.append(VoiceMessage(text: answer, isUser: false))
+
+                // Speak via ElevenLabs (best effort - fall back gracefully if no API key)
+                let elevenLabsKey = KeychainService.shared.get("IKARUS_ELEVENLABS_KEY") ?? ""
+                if elevenLabsKey.isEmpty {
+                    // No ElevenLabs key - wait a bit so user can read the answer, then loop
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                } else {
+                    do {
+                        try await elevenLabs.playSpeech(text: answer)
+                    } catch is CancellationError {
+                        // User interrupted - stop wave and return
+                        stopWaveAnimation()
+                        return
+                    } catch {
+                        // TTS failed silently - user still sees the text
+                    }
+                }
+
+                guard !Task.isCancelled else { return }
+
+                await MemorySystem.shared.autoExtract(from: answer, userMessage: userText)
+
+                stopWaveAnimation()
+                startListening()
+                withAnimation { liveText = "" }
+            } catch is CancellationError {
+                // Task cancelled - clean up quietly
+                stopWaveAnimation()
+            } catch {
+                guard !Task.isCancelled else { return }
+                stopWaveAnimation()
+                withAnimation {
+                    voiceState = .error(friendlyError(error))
+                    orbPulse = false
+                    orbScale = 1.0
                 }
             }
-        } else {
-            startListening()
         }
     }
 
@@ -346,23 +567,40 @@ struct VoiceModeView: View {
     }
 
     private func stopAll() {
+        currentTask?.cancel()
+        currentTask = nil
         waveTimer?.invalidate()
         waveTimer = nil
+        elevenLabs.stopSpeaking()
+        // Stop recorder if running
+        Task { @MainActor in
+            if gemini.isRecording {
+                _ = try? await gemini.stopRecording()
+            }
+            // Deactivate audio session
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         voiceState = .idle
         orbPulse = false
         orbScale = 1.0
         amplitudes = Array(repeating: 0.15, count: 28)
     }
 
+    // MARK: - Wave Animation
     private func startWaveAnimation(intensity: CGFloat = 1.0) {
         waveTimer?.invalidate()
-        waveTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
-            withAnimation {
-                amplitudes = amplitudes.map { _ in CGFloat.random(in: 0.12...intensity) }
-                let avg = amplitudes.reduce(0, +) / CGFloat(amplitudes.count)
-                orbScale = 1.0 + avg * 0.18
+        // Schedule on main run loop so it fires reliably
+        let timer = Timer(timeInterval: 0.08, repeats: true) { _ in
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.07)) {
+                    self.amplitudes = self.amplitudes.map { _ in CGFloat.random(in: 0.12...intensity) }
+                    let avg = self.amplitudes.reduce(0, +) / CGFloat(self.amplitudes.count)
+                    self.orbScale = 1.0 + avg * 0.18
+                }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        waveTimer = timer
     }
 
     private func stopWaveAnimation() {
@@ -372,6 +610,24 @@ struct VoiceModeView: View {
             amplitudes = Array(repeating: 0.15, count: 28)
             orbScale = 1.0
         }
+    }
+
+    // MARK: - Error Helpers
+    private func friendlyError(_ error: Error) -> String {
+        if let e = error as? GeminiError {
+            return e.localizedDescription ?? "Okänt Gemini-fel"
+        }
+        if let e = error as? ElevenLabsError {
+            return e.localizedDescription ?? "Okänt TTS-fel"
+        }
+        let desc = error.localizedDescription
+        if desc.contains("microphone") || desc.contains("mikrofon") {
+            return "Mikrofonåtkomst saknas. Kontrollera Inställningar."
+        }
+        if desc.contains("network") || desc.contains("internet") || desc.contains("connection") {
+            return "Nätverksfel. Kontrollera din internetanslutning."
+        }
+        return desc
     }
 }
 

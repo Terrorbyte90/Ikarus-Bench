@@ -45,34 +45,9 @@ struct ConversationalMessage: View {
                         contentView(for: message.content)
                     }
 
-                    // Show what was accomplished (after streaming, with model info)
+                    // Model info footer (visas efter streaming är klar)
                     if !message.isStreaming && !message.content.isEmpty {
-                        if let modelId = message.modelUsed {
-                            HStack(spacing: 6) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(teal)
-                                Text(AIModel.model(by: modelId)?.name ?? modelId)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(textMuted)
-                                if let cost = message.responseCost {
-                                    Text("$\(String(format: "%.4f", cost))")
-                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                        .foregroundColor(teal)
-                                }
-                                Spacer()
-                                Button {
-                                    copyToPasteboard(message.content)
-                                    copiedMessage = true
-                                } label: {
-                                    Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundColor(copiedMessage ? teal : textFaint)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.top, 4)
-                        }
+                        modelInfoFooter
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,23 +57,76 @@ struct ConversationalMessage: View {
         }
     }
 
+    // MARK: - Model Info Footer
+    @ViewBuilder
+    private var modelInfoFooter: some View {
+        HStack(spacing: 6) {
+            if let modelId = message.modelUsed {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(teal)
+                Text(AIModel.model(by: modelId)?.name ?? shortModelId(modelId))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(textMuted)
+                    .lineLimit(1)
+            }
+
+            if let cost = message.responseCost, cost > 0 {
+                Text("·")
+                    .font(.system(size: 11))
+                    .foregroundColor(textFaint)
+                Text("$\(String(format: "%.4f", cost))")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundColor(teal.opacity(0.8))
+            }
+
+            Spacer()
+
+            Button {
+                copyToPasteboard(message.content)
+                copiedMessage = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copiedMessage ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12, weight: copiedMessage ? .semibold : .regular))
+                    if copiedMessage {
+                        Text("Kopierat")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                }
+                .foregroundColor(copiedMessage ? teal : textFaint)
+            }
+            .buttonStyle(.plain)
+            .animation(.easeInOut(duration: 0.2), value: copiedMessage)
+        }
+        .padding(.top, 6)
+    }
+
+    private func shortModelId(_ id: String) -> String {
+        // Visa bara den sista delen av model-ID: "openai/gpt-4o" → "gpt-4o"
+        id.components(separatedBy: "/").last ?? id
+    }
+
     // MARK: - Status Indicator
     /// Shows animated status while the AI is working
     @ViewBuilder
     private func assistantStatusIndicator() -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(0..<3) { i in
-                    Circle()
-                        .fill(textFaint)
-                        .frame(width: 4, height: 4)
-                        .opacity(1)
-                        .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: message.isStreaming)
-                }
+        if let steps = message.thinkingSteps, let activeStep = steps.first(where: { $0.isAnimating || !$0.isComplete }) {
+            // Visa aktuellt thinking step
+            HStack(spacing: 8) {
+                ProgressDots()
+                Text(activeStep.title)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(textMuted)
+                    .lineLimit(1)
             }
-            Text("Analyserar...")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundColor(textMuted)
+        } else {
+            HStack(spacing: 8) {
+                ProgressDots()
+                Text("Arbetar...")
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(textMuted)
+            }
         }
     }
 
@@ -371,9 +399,33 @@ struct ConversationalMessage: View {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
 
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
             copiedMessage = false
             copiedCode = false
+        }
+    }
+}
+
+// MARK: - ProgressDots
+/// Tre animerade prickar som indikerar att AI arbetar.
+private struct ProgressDots: View {
+    @State private var phase: Int = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Color(hex: "BCBCBE"))
+                    .frame(width: 5, height: 5)
+                    .scaleEffect(phase == i ? 1.4 : 1.0)
+                    .animation(.easeInOut(duration: 0.4), value: phase)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                phase = (phase + 1) % 3
+            }
         }
     }
 }

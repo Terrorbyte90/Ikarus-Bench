@@ -21,6 +21,7 @@ struct ChatView: View {
     @State private var navigationScreen: ChatNavigationScreen = .chat
     @State private var showDiscover = false
     @State private var lastStreamScroll = Date.distantPast
+    @State private var lastCompressedMessageCount: Int = 0
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -87,8 +88,13 @@ struct ChatView: View {
                 orbAppeared = true
             }
         }
-        .onChange(of: selectedModel) { model in
+        .onChange(of: selectedModel) { _, model in
             storageService.updateSetting(\.selectedModelId, value: model.id)
+        }
+        .onChange(of: navigationScreen) { _, screen in
+            if screen != .chat {
+                Task { await compressIfNeeded() }
+            }
         }
     }
 
@@ -293,14 +299,14 @@ struct ChatView: View {
                     hideKeyboard()
                 }
             )
-            .onChange(of: messages.count) { _ in
+            .onChange(of: messages.count) { _, _ in
                 if let lastId = messages.last?.id {
                     withAnimation(.easeOut(duration: 0.3)) {
                         proxy.scrollTo(lastId, anchor: .bottom)
                     }
                 }
             }
-            .onChange(of: messages.last?.content ?? "") { _ in
+            .onChange(of: messages.last?.content ?? "") { _, _ in
                 guard let lastMessage = messages.last, lastMessage.isStreaming else { return }
                 let now = Date()
                 guard now.timeIntervalSince(lastStreamScroll) > 0.25 else { return }
@@ -327,11 +333,13 @@ struct ChatView: View {
         hideKeyboard()
 
         let model = selectedModel
-        let initialThinkingLabels = PromptIntelligence.quickThinkingLabels(for: userInput)
+
+        // Show thought 1 immediately via quick sync labels
+        let quickLabels = PromptIntelligence.quickThinkingLabels(for: userInput)
         let assistantMessage = Message(
             role: .assistant,
             content: "",
-            thinkingSteps: chatThinkingSteps(initialThinkingLabels, activeIndex: 0),
+            thinkingSteps: chatThinkingSteps(quickLabels, activeIndex: 0),
             isStreaming: true,
             modelUsed: model.id
         )
@@ -342,8 +350,10 @@ struct ChatView: View {
         if !settingsSnapshot.incognitoMode {
             persistCurrentChatThread(userInput: userInput)
         }
+
+        // Animate quick labels immediately (thoughts 1→2→3 while parallel tasks run)
         Task { @MainActor in
-            await playThinkingLabels(initialThinkingLabels, assistantMessageId: assistantMessageId)
+            await playThinkingLabels(quickLabels, assistantMessageId: assistantMessageId)
         }
 
         let customInstructions = settingsSnapshot.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -354,32 +364,52 @@ struct ChatView: View {
         let useThinking = settingsSnapshot.isThinkingEnabled(for: model)
         let tokenBudget = responseTokenBudget
         let incognitoMode = settingsSnapshot.incognitoMode
-
-        // Start streaming immediately with original input for faster first response
-        let modelInput = Self.promptWithAttachmentContext(userInput, attachments: outgoingAttachments)
+        let memoryEnabled = settingsSnapshot.memoryEnabled
 
         Task.detached(priority: .userInitiated) {
+            // Get memory context for enhancement
+            let contextString = await MainActor.run {
+                memoryEnabled ? MemorySystem.shared.contextString() : ""
+            }
+
+            // Parallel: AI-generated thinking labels + prompt enhancement
+            async let realLabelsTask = PromptIntelligence.thinkingLabels(for: userInput)
+            async let enhancedPromptTask = PromptIntelligence.enhancePrompt(userInput, context: contextString)
+
+            let (realLabels, enhancedPrompt) = await (realLabelsTask, enhancedPromptTask)
+
+            // Update thoughts display with AI-generated labels if still waiting for model
+            await MainActor.run {
+                let msg = self.messages.first(where: { $0.id == assistantMessageId })
+                if msg?.content.isEmpty == true && msg?.isStreaming == true {
+                    self.updateAssistantMessage(id: assistantMessageId) { m in
+                        m.thinkingSteps = self.chatThinkingSteps(realLabels, activeIndex: 2)
+                    }
+                }
+            }
+
+            // Build messages with enhanced prompt
+            let modelInput = Self.promptWithAttachmentContext(enhancedPrompt, attachments: outgoingAttachments)
+            let remoteMessages = await MainActor.run {
+                [OpenRouterMessage(role: "system", content: systemPrompt)]
+                + self.compactChatHistory(
+                    excludingAssistantId: assistantMessageId,
+                    latestUserInput: userInput,
+                    latestModelInput: modelInput
+                )
+            }
+            let localPrompt = await MainActor.run {
+                self.localChatPrompt(systemPrompt: systemPrompt, userInput: modelInput)
+            }
+
             do {
-                // Compute remoteMessages inside the detached task (on MainActor) — doesn't block promptEnhancementTask
-                let remoteMessages = await MainActor.run {
-                    [
-                        OpenRouterMessage(role: "system", content: systemPrompt)
-                    ] + compactChatHistory(
-                        excludingAssistantId: assistantMessageId,
-                        latestUserInput: userInput,
-                        latestModelInput: modelInput
-                    )
-                }
-                let localPrompt = await MainActor.run {
-                    localChatPrompt(systemPrompt: systemPrompt, userInput: modelInput)
-                }
                 var capturedUsage: OpenRouterUsage?
                 if model.isLocal {
                     let shouldShowLocalStart = await MainActor.run {
                         !LocalModelService.shared.isModelLoaded || LocalModelService.shared.loadedModelId != model.id
                     }
                     if shouldShowLocalStart {
-                        await updateAssistantMessage(id: assistantMessageId) { message in
+                        await self.updateAssistantMessage(id: assistantMessageId) { message in
                             message.content = "Startar \(model.name) lokalt..."
                             message.isStreaming = true
                         }
@@ -391,18 +421,16 @@ struct ChatView: View {
                         onUpdate: { @MainActor partial in
                             self.updateAssistantMessage(id: assistantMessageId) { message in
                                 message.content = partial.content
-                                message.thinkingSteps = partial.thinkingSteps.isEmpty ? nil : partial.thinkingSteps
                                 message.isStreaming = true
                             }
                         }
                     )
-                    await updateAssistantMessage(id: assistantMessageId) { message in
+                    await self.updateAssistantMessage(id: assistantMessageId) { message in
                         message.content = localResponse.content
-                        message.thinkingSteps = localResponse.thinkingSteps.isEmpty ? nil : localResponse.thinkingSteps
+                        message.thinkingSteps = nil
                         message.isStreaming = false
                     }
                 } else {
-                    var streamedThinking = ""
                     var streamedContent = ""
                     try await OpenRouterService.shared.streamChatCompletion(
                         messages: remoteMessages,
@@ -417,73 +445,73 @@ struct ChatView: View {
                                 message.isStreaming = true
                             }
                         },
-                        onThinkingChunk: { @MainActor chunk in
-                            streamedThinking += chunk
-                            let steps = LocalResponseSanitizer.thinkingSteps(from: streamedThinking)
-                            self.updateAssistantMessage(id: assistantMessageId) { message in
-                                message.thinkingSteps = steps.isEmpty ? nil : steps
-                            }
+                        onThinkingChunk: { @MainActor _ in
+                            // Keep clean local thoughts — model's native reasoning doesn't replace them
                         },
                         onComplete: { @MainActor usage in capturedUsage = usage }
                     )
                     let streamedContentSnapshot = streamedContent
                     let finalContent = await MainActor.run {
-                        messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContentSnapshot
+                        self.messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContentSnapshot
                     }
                     let parsed = LocalResponseSanitizer.parse(finalContent)
-                    await updateAssistantMessage(id: assistantMessageId) { message in
+                    await self.updateAssistantMessage(id: assistantMessageId) { message in
                         message.content = parsed.content
-                        if !parsed.thinkingSteps.isEmpty {
-                            message.thinkingSteps = parsed.thinkingSteps
-                        }
                     }
                 }
 
-                await updateAssistantMessage(id: assistantMessageId) { message in
-                    message.thinkingSteps = Self.completeThinking(message.thinkingSteps)
+                await self.updateAssistantMessage(id: assistantMessageId) { message in
+                    message.thinkingSteps = nil
                     message.isStreaming = false
                     message.timestamp = Date()
                 }
+
                 if let usage = capturedUsage {
                     let responseCost = await OpenRouterService.shared.calculateCost(usage: usage, model: model)
                     await MainActor.run {
-                        costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
+                        self.costTracker.addCost(model: model, inputTokens: usage.promptTokens, outputTokens: usage.completionTokens)
                     }
-                    await updateAssistantMessage(id: assistantMessageId) { message in
+                    await self.updateAssistantMessage(id: assistantMessageId) { message in
                         message.responseCost = responseCost
                     }
                 }
 
                 await MainActor.run {
                     if !incognitoMode {
-                        persistCurrentChatThread(userInput: userInput)
+                        self.persistCurrentChatThread(userInput: userInput)
                     }
                 }
+
                 let assistantContent = await MainActor.run {
-                    messages.first(where: { $0.id == assistantMessageId })?.content
+                    self.messages.first(where: { $0.id == assistantMessageId })?.content
                 }
                 if let assistantContent {
                     Task {
                         await MemorySystem.shared.autoExtract(from: assistantContent, userMessage: userInput)
                     }
                 }
+
+                // Periodic memory compression (every 6 responses)
+                await self.maybeCompressConversation()
+
             } catch {
                 await MainActor.run {
-                    if let index = messages.firstIndex(where: { $0.id == assistantMessageId }) {
-                        messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
-                        messages[index].thinkingSteps = Self.completeThinking(messages[index].thinkingSteps)
-                        messages[index].isStreaming = false
-                        messages[index].timestamp = Date()
+                    if let index = self.messages.firstIndex(where: { $0.id == assistantMessageId }) {
+                        self.messages[index].content = "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"
+                        self.messages[index].thinkingSteps = nil
+                        self.messages[index].isStreaming = false
+                        self.messages[index].timestamp = Date()
                     } else {
-                        messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
+                        self.messages.append(Message(role: .assistant, content: "Jag kunde inte slutföra svaret just nu.\n\n`\(error.localizedDescription)`"))
                     }
                     if !incognitoMode {
-                        persistCurrentChatThread(userInput: userInput)
+                        self.persistCurrentChatThread(userInput: userInput)
                     }
                 }
             }
+
             await MainActor.run {
-                isGenerating = false
+                self.isGenerating = false
             }
         }
     }
@@ -496,20 +524,14 @@ struct ChatView: View {
 
     @MainActor
     private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
-        // Timing for the three visible chat thinking labels:
-        // 1st label: shown for 0.36 seconds before moving to the 2nd.
-        // 2nd label: shown for 0.36 seconds before moving to the 3rd.
-        // 3rd label: shown for at least 0.36 seconds, then remains visible until model streaming/reasoning replaces or completes it.
-        // Tune the sleep below to adjust all three durations together.
         let visibleLabels = Array(labels.prefix(3))
         for index in visibleLabels.indices {
             guard let message = messages.first(where: { $0.id == assistantMessageId }),
-                  message.isStreaming,
-                  isShowingLocalThinkingLabels(message.thinkingSteps, labels: visibleLabels) else { return }
+                  message.isStreaming && message.content.isEmpty else { return }
             updateAssistantMessage(id: assistantMessageId) { message in
                 message.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
             }
-            try? await Task.sleep(nanoseconds: 360_000_000)
+            try? await Task.sleep(nanoseconds: 400_000_000)
         }
     }
 
@@ -524,18 +546,89 @@ struct ChatView: View {
         }
     }
 
-    private func isShowingLocalThinkingLabels(_ steps: [Message.ThinkingStep]?, labels: [String]) -> Bool {
-        guard let steps, !steps.isEmpty else { return true }
-        let expectedTitles = Set(labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
-        return steps.allSatisfy { step in
-            expectedTitles.contains(step.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    // MARK: - Memory Compression
+
+    private func maybeCompressConversation() async {
+        let count = await MainActor.run { messages.count }
+        guard count > 0 && count % 6 == 0 else { return }
+        await compressConversation()
+    }
+
+    private func compressIfNeeded() async {
+        let count = await MainActor.run { messages.count }
+        let lastCompressed = await MainActor.run { lastCompressedMessageCount }
+        guard count >= 3 && lastCompressed < count else { return }
+        await compressConversation()
+    }
+
+    private func compressConversation() async {
+        guard OpenRouterService.shared.isConfigured else { return }
+
+        let conversationText = await MainActor.run {
+            messages.suffix(10)
+                .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .map { "\($0.role == .user ? "Användare" : "Ikarus"): \(String($0.content.prefix(600)))" }
+                .joined(separator: "\n\n")
+        }
+        guard !conversationText.isEmpty else { return }
+
+        let prompt = """
+        Analysera denna konversation och returnera JSON:
+        {"memories":[{"memory":"...","category":"Faktum","confidence":0.85}],"context":"..."}
+
+        Regler:
+        - memories: Viktiga långsiktiga fakta om användaren (max 5). Spara aldrig temp-info.
+        - context: Komprimerad konversationskontext, max 5500 tecken.
+        - Tillåtna kategorier: Faktum, Preferens, Projekt, Vana, Åsikt, Övrigt
+
+        Konversation:
+        \(conversationText)
+        """
+
+        do {
+            let response = try await OpenRouterService.shared.chatCompletion(
+                messages: [
+                    OpenRouterMessage(role: "system", content: "Du komprimerar konversationshistorik till minnen och kontext. Returnera bara JSON."),
+                    OpenRouterMessage(role: "user", content: prompt)
+                ],
+                model: "openai/gpt-oss-120b",
+                temperature: 0.1,
+                maxTokens: 1200
+            )
+            let raw = response.choices.first?.message.content ?? ""
+            await parseAndStoreCompression(raw)
+        } catch {}
+
+        await MainActor.run {
+            lastCompressedMessageCount = messages.count
         }
     }
 
-    nonisolated private static func completeThinking(_ steps: [Message.ThinkingStep]?) -> [Message.ThinkingStep]? {
-        guard let steps, !steps.isEmpty else { return steps }
-        return steps.map { step in
-            Message.ThinkingStep(id: step.id, title: step.title, isComplete: true, isAnimating: false)
+    private func parseAndStoreCompression(_ raw: String) async {
+        guard let start = raw.firstIndex(of: "{"),
+              let end = raw.lastIndex(of: "}") else { return }
+        let json = String(raw[start...end])
+        guard let data = json.data(using: .utf8) else { return }
+
+        struct CompressionResult: Codable {
+            let memories: [MemoryCandidate]?
+            let context: String?
+        }
+
+        guard let result = try? JSONDecoder().decode(CompressionResult.self, from: data) else { return }
+
+        await MainActor.run {
+            if let candidates = result.memories {
+                for candidate in candidates where candidate.confidence >= 0.6 {
+                    let category = MemoryCategory(rawValue: candidate.category) ?? .other
+                    let mem = AppMemory(content: candidate.memory, category: category, source: .auto, confidence: candidate.confidence)
+                    MemorySystem.shared.add(mem)
+                }
+            }
+            if let context = result.context, !context.isEmpty {
+                storageService.settings.savedContext = StorageService.clampedContext(context)
+                storageService.saveSettings()
+            }
         }
     }
 

@@ -92,52 +92,22 @@ struct ModelSelectorSheet: View {
 
     @ViewBuilder
     private func modelRow(_ model: AIModel) -> some View {
-        Button(action: {
-            selectedModel = model
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                dismiss()
-            }
-        }) {
-            HStack(spacing: 12) {
-                ModelIconView(model: model, size: 30)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(model.name)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(textPrimary)
-
-                        if model.isMax {
-                            badge("max", color: teal)
-                        }
-                        if model.isLocal {
-                            badge("lokal", color: Color(hex: "34C759"))
-                        }
-                        if model.mediaKind != nil {
-                            badge(model.mediaKind == "video" ? "media" : "bild", color: Color(hex: "7A5AF8"))
-                        }
-                    }
-                    Text(model.subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(textMuted)
-                    Text(priceLine(for: model))
-                        .font(.system(size: 11))
-                        .foregroundColor(textFaint)
-                }
-
-                Spacer()
-
-                if selectedModel.id == model.id {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(teal)
+        ModelRowButton(
+            model: model,
+            isSelected: selectedModel.id == model.id,
+            teal: teal,
+            textPrimary: textPrimary,
+            textMuted: textMuted,
+            textFaint: textFaint,
+            priceLine: priceLine(for: model),
+            onTap: {
+                UISelectionFeedbackGenerator().selectionChanged()
+                selectedModel = model
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    dismiss()
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .background(selectedModel.id == model.id ? Color(hex: "F7F7F4") : Color.white)
-        }
-        .buttonStyle(.plain)
+        )
 
         if showsThinkingToggle && selectedModel.id == model.id && model.supportsThinking {
             HStack {
@@ -174,7 +144,75 @@ struct ModelSelectorSheet: View {
         return "\(String(format: "$%.2f", model.inputPricePerMillion)) in / \(String(format: "$%.2f", model.outputPricePerMillion)) ut per 1M tokens"
     }
 
-    private func badge(_ text: String, color: Color) -> some View {
+}
+
+// MARK: - ModelRowButton
+
+private struct ModelRowButton: View {
+    let model: AIModel
+    let isSelected: Bool
+    let teal: Color
+    let textPrimary: Color
+    let textMuted: Color
+    let textFaint: Color
+    let priceLine: String
+    let onTap: () -> Void
+
+    @State private var isPressed = false
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                ModelIconView(model: model, size: 30)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(model.name)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(textPrimary)
+
+                        if model.isMax {
+                            modelBadge("max", color: teal)
+                        }
+                        if model.isLocal {
+                            modelBadge("lokal", color: Color(hex: "34C759"))
+                        }
+                        if model.mediaKind != nil {
+                            modelBadge(model.mediaKind == "video" ? "media" : "bild", color: Color(hex: "7A5AF8"))
+                        }
+                    }
+                    Text(model.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(textMuted)
+                    Text(priceLine)
+                        .font(.system(size: 11))
+                        .foregroundColor(textFaint)
+                }
+
+                Spacer()
+
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(teal)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(isSelected ? Color(hex: "F7F7F4") : Color.white)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.98 : 1.0)
+        .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressed)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
+    }
+
+    private func modelBadge(_ text: String, color: Color) -> some View {
         Text(text)
             .font(.system(size: 9, weight: .bold))
             .foregroundColor(.white)

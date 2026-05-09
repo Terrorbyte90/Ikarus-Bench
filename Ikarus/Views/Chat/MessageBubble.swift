@@ -43,32 +43,15 @@ struct MessageBubble: View {
             } else {
                 // Assistant message: conversational, left-aligned
                 VStack(alignment: .leading, spacing: 10) {
-                    // Thinking steps (subtle, inline display)
-                    if let steps = message.thinkingSteps, !steps.isEmpty {
-                        thinkingStepsDisplay(steps)
+                    // Sequential thoughts — only while waiting for response
+                    if message.isStreaming && message.content.isEmpty {
+                        if let steps = message.thinkingSteps, !steps.isEmpty {
+                            thoughtTextView(steps)
+                        }
                     }
 
                     // Main content
-                    if message.isStreaming && message.content.isEmpty {
-                        // Show loading indicator while thinking
-                        HStack(spacing: 6) {
-                            ForEach(0..<3) { i in
-                                Circle()
-                                    .fill(textFaint)
-                                    .frame(width: 4, height: 4)
-                                    .animation(
-                                        .easeInOut(duration: 0.6)
-                                            .repeatForever()
-                                            .delay(Double(i) * 0.2),
-                                        value: message.isStreaming
-                                    )
-                            }
-                            Text("Tänker...")
-                                .font(.system(size: 14, weight: .regular))
-                                .foregroundColor(textMuted)
-                        }
-                    } else if !message.content.isEmpty {
-                        // Render main content with markdown
+                    if !message.content.isEmpty {
                         contentView(for: message.content)
                     }
 
@@ -124,46 +107,19 @@ struct MessageBubble: View {
         }
     }
 
-    // MARK: - Thinking Steps Display
-    /// Displays thinking steps in a subtle inline way
+    // MARK: - Thought Text View
+    /// Plain sequential text — no icons, no cards
     @ViewBuilder
-    private func thinkingStepsDisplay(_ steps: [Message.ThinkingStep]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(spacing: 8) {
-                    if step.isComplete {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(teal)
-                    } else if step.isAnimating {
-                        ProgressView()
-                            .tint(teal)
-                            .frame(width: 12, height: 12)
-                    } else {
-                        Circle()
-                            .fill(textFaint)
-                            .frame(width: 8, height: 8)
-                            .padding(.horizontal, 2)
-                    }
-
-                    Text(step.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(step.isComplete ? textMuted : textPrimary)
-
-                    if step.isAnimating {
-                        Spacer()
-                        Text("pågår...")
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundColor(teal)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.5))
-                .cornerRadius(8)
+    private func thoughtTextView(_ steps: [Message.ThinkingStep]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(steps) { step in
+                Text(step.title)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(step.isAnimating ? textPrimary : textFaint)
+                    .opacity(step.isComplete || step.isAnimating ? 1.0 : 0.0)
+                    .animation(.easeIn(duration: 0.3), value: step.isComplete || step.isAnimating)
             }
         }
-        .padding(.horizontal, 4)
     }
 
     // MARK: - Content View

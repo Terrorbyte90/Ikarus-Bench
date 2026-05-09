@@ -3,7 +3,7 @@ import Foundation
 @MainActor
 class NewsGenerationService: ObservableObject {
     static let shared = NewsGenerationService()
-    
+
     @Published var isGenerating: Bool = false
     @Published var articles: [NewsArticle] = []
     @Published var lastError: String?
@@ -13,12 +13,36 @@ class NewsGenerationService: ObservableObject {
     private var discoveryModelId: String {
         StorageService.shared.settings.discoveryModelId ?? "qwen1.7b"
     }
-    
-    private init() {}
-    
+
+    // MARK: - Persistence
+    private static let persistKey = "ikarus.cachedDiscoveryArticles"
+    private static let persistDateKey = "ikarus.cachedDiscoveryDate"
+    private static let persistMaxAge: TimeInterval = 3 * 3600 // 3 hours on-disk
+
+    private init() {
+        loadPersistedArticles()
+    }
+
+    private func loadPersistedArticles() {
+        guard
+            let data = UserDefaults.standard.data(forKey: Self.persistKey),
+            let savedDate = UserDefaults.standard.object(forKey: Self.persistDateKey) as? Date,
+            Date().timeIntervalSince(savedDate) < Self.persistMaxAge,
+            let saved = try? JSONDecoder().decode([NewsArticle].self, from: data),
+            !saved.isEmpty
+        else { return }
+        articles = saved
+    }
+
+    private func persistArticles(_ list: [NewsArticle]) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        UserDefaults.standard.set(data, forKey: Self.persistKey)
+        UserDefaults.standard.set(Date(), forKey: Self.persistDateKey)
+    }
+
     /// Pre-generates news for all categories in parallel on app launch.
     func preGenerateAllCategories() {
-        Task.detached(priority: .background) {
+        Task(priority: .background) {
             let categories = NewsCategory.allCategories.map { $0.name }
             await withTaskGroup(of: Void.self) { group in
                 for category in categories {
@@ -79,45 +103,55 @@ class NewsGenerationService: ObservableObject {
             }
             
             categoryCache[cacheKey] = (Date(), newArticles)
-            articles = mergeArticles(newArticles)
+            let merged = mergeArticles(newArticles)
+            articles = merged
+            persistArticles(merged)
         } catch {
             lastError = error.localizedDescription
             print("News generation error: \(error)")
         }
-        
+
         isGenerating = false
     }
 
     private func articlePrompt(for result: TavilyResult, category: String) -> String {
         """
-        Du är Ikarus nyhetsredaktör. Skriv en egen svensk artikel baserad på källmaterialet nedan.
+        Du är Ikarus nyhetsredaktör — en premium nyhetstjänst för teknik- och affärsintresserade.
 
-        Redaktionell stil enligt Ikarus:
-        - Skriv som en snabb, klar reporter, inte som en sammanfattningsbot.
-        - Kopiera inte källtext. Formulera om, förklara och sätt nyheten i sammanhang.
-        - Håll rubriken kort och konkret.
-        - Ingressen ska vara max 2 meningar och fungera på ett nyhetskort.
-        - Artikeln ska vara skannbar, saklig och premium: korta stycken, tydlig struktur, inga emojis.
-        - Om fakta saknas: säg inte mer än källmaterialet stödjer.
+        UPPGIFT: Skriv en välformulerad svensk nyhetsartikel från källmaterialet nedan.
 
-        Outputformat, exakt:
-        RUBRIK: <kort svensk rubrik>
-        INGRESS: <max 2 korta meningar>
+        STIL & TON:
+        - Aktiv röst, konkret språk. Inga passivkonstruktioner om möjligt.
+        - Inled med det viktigaste — vad hände, inte varför du skriver.
+        - Rubriken ska vara nyhetsmässig: 6–10 ord, konkret och informativ.
+        - Ingressen fångar kärnan på max 2 meningar. Inga "nu har..."-inledningar.
+        - Inga emojis, inga upprepningar, ingen fluff.
+
+        KVALITETSKRAV:
+        - Sätt nyheten i sammanhang: vad betyder det för läsaren?
+        - Om det finns siffror, citat eller specifika fakta — använd dem.
+        - Välj bort oviktig bakgrundsinformation om utrymmet är begränsat.
+
+        OUTPUTFORMAT (exakt dessa etiketter):
+        RUBRIK: <6–10 ords rubrik>
+        INGRESS: <2 meningar max>
         ARTIKEL:
-        Vad hände: <1-2 meningar>
-        Kontext: <bakgrund och sammanhang>
-        Varför viktigt: <varför det spelar roll>
-        Konsekvens: <vad det kan betyda för läsare/marknad/samhälle>
+        Vad hände: <konkret händelse, 1–2 meningar>
+        Kontext: <nödvändig bakgrund>
+        Varför viktigt: <relevans för läsaren>
+        Konsekvens: <troliga följder>
         Nästa steg: <vad som kan hända härnäst>
 
+        ---
         Kategori: \(category)
         Källtitel: \(result.title)
         Publicerad: \(result.publishedDate ?? "okänt")
         Källa: \(result.url)
+
         Källmaterial:
         \(String(result.bestContent.prefix(3_500)))
 
-        Svara bara med formatet ovan.
+        Svara ENDAST med formatet ovan. Inga kommentarer eller förklaringar.
         """
     }
 
@@ -134,7 +168,7 @@ class NewsGenerationService: ObservableObject {
         do {
             let response = try await OpenRouterService.shared.chatCompletion(
                 messages: [
-                    OpenRouterMessage(role: "system", content: "Du är Ikarus nyhetsredaktör. Skriv egna, källbaserade artiklar på svenska. Kopiera inte källtext."),
+                    OpenRouterMessage(role: "system", content: "Du är Ikarus nyhetsredaktör. Skriv välformulerade, källbaserade nyhetsartiklar på svenska. Aktiv röst, konkret språk, inga emojis. Följ exakt det format som anges i instruktionen."),
                     OpenRouterMessage(role: "user", content: prompt)
                 ],
                 model: model.openRouterSlug,

@@ -60,21 +60,58 @@ final class AgentRouter: ObservableObject {
     func quickRoute(for input: String) -> AgentType {
         let lower = input.lowercased()
 
-        let debugKeywords   = ["fel", "error", "crash", "bug", "fungerar inte", "hänger", "häng", "freeze", "exception", "nil", "stack trace", "segfault", "warning", "compile", "build failed", "test fail", "regression", "långsam", "seg", "memory leak", "race"]
-        let codeKeywords    = ["skriv", "implementera", "fixa", "ändra", "kod", "funktion", "klass", "struct", "swift", "xcode", "refactor", "lägg till", "ta bort", "patch", "diff", "ui", "vy", "view", "service", "api"]
-        let archKeywords    = ["arkitektur", "design", "struktur", "pattern", "mvvm", "clean", "modularisera", "diagram", "systemdesign", "skalbar", "dataflöde", "ansvar", "boundary"]
-        let planKeywords    = ["plan", "planera", "fas", "steg", "roadmap", "sprint", "lista", "uppgifter", "checklista", "prioritera", "milestone"]
+        let debugKeywords = [
+            "fel", "error", "crash", "kraschar", "bug", "buggar", "fungerar inte",
+            "hänger", "häng", "freeze", "exception", "nil crash", "stack trace",
+            "segfault", "build failed", "bygget misslyckas", "test fail", "testfel",
+            "regression", "långsam", "memory leak", "race condition",
+            "varför inte", "goes wrong", "broken"
+        ]
+        let codeKeywords = [
+            "skriv", "implementera", "fixa", "ändra", "kod", "koden", "funktion",
+            "klass", "struct", "swift", "xcode", "refactor", "refaktorera",
+            "lägg till", "ta bort", "patch", "diff", "ui", "vy", "view",
+            "service", "api", "skapa", "bygga", "uppdatera"
+        ]
+        let archKeywords = [
+            "arkitektur", "architecture", "design", "struktur", "pattern", "mönster",
+            "mvvm", "mvc", "clean", "modularisera", "dela upp", "diagram",
+            "systemdesign", "skalbar", "dataflöde", "ansvar", "boundary",
+            "gräns", "lager", "modul"
+        ]
+        let planKeywords = [
+            "plan", "planera", "fas", "faser", "steg", "roadmap", "sprint",
+            "lista", "uppgifter", "checklista", "prioritera", "milestone",
+            "nästa steg", "vad ska", "hur ska vi"
+        ]
 
-        if lower.contains("?") && !codeKeywords.contains(where: { lower.contains($0) }) && !debugKeywords.contains(where: { lower.contains($0) }) {
+        // Debug har högst prioritet — explicit felord trumpar allt annat
+        if debugKeywords.contains(where: { lower.contains($0) }) { return .debug }
+
+        // "varför [inte/fel/kraschar]" — typisk debug-fråga
+        if lower.contains("varför") && (lower.contains("inte") || lower.contains("fel") || lower.contains("kraschar")) {
+            return .debug
+        }
+
+        // Arkitektur
+        if archKeywords.contains(where: { lower.contains($0) }) { return .architect }
+
+        // Planering
+        if planKeywords.contains(where: { lower.contains($0) }) { return .plan }
+
+        // Kod-implementation
+        if codeKeywords.contains(where: { lower.contains($0) }) { return .coder }
+
+        // Frågor utan stark agent-signal → CHAT
+        if lower.contains("?") ||
+           lower.hasPrefix("hur ") ||
+           lower.hasPrefix("vad ") ||
+           lower.hasPrefix("förklara ") {
             return .chat
         }
 
-        if debugKeywords.contains(where: { lower.contains($0) })   { return .debug }
-        if lower.contains("varför") && (lower.contains("inte") || lower.contains("fel")) { return .debug }
-        if archKeywords.contains(where: { lower.contains($0) })    { return .architect }
-        if planKeywords.contains(where: { lower.contains($0) })    { return .plan }
-        if codeKeywords.contains(where: { lower.contains($0) })    { return .coder }
-        return .chat
+        // Default: CODER är vanligast i en kod-kontext
+        return .coder
     }
 
     // MARK: - Parse AI route response

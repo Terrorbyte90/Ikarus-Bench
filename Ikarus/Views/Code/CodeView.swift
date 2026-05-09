@@ -131,7 +131,7 @@ struct CodeView: View {
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
         }
-        .onChange(of: showGitHubSetup) { isShown in
+        .onChange(of: showGitHubSetup) { _, isShown in
             if !isShown {
                 github.stopMonitoringBuildStatus()
             }
@@ -225,13 +225,13 @@ struct CodeView: View {
 
             refreshBuildStatus()
         }
-        .onChange(of: selectedModel) { model in
+        .onChange(of: selectedModel) { _, model in
             storage.updateSetting(\.codeModelId, value: model.id)
         }
-        .onChange(of: github.currentRepo?.fullName) { _ in
+        .onChange(of: github.currentRepo?.fullName) { _, _ in
             refreshBuildStatus()
         }
-        .onChange(of: github.selectedBranch) { _ in
+        .onChange(of: github.selectedBranch) { _, _ in
             refreshBuildStatus()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
@@ -437,10 +437,10 @@ struct CodeView: View {
                     dismissKeyboard()
                 }
             )
-            .onChange(of: messages.count) { _ in
+            .onChange(of: messages.count) { _, _ in
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onChange(of: messages.last?.content ?? "") { _ in
+            .onChange(of: messages.last?.content ?? "") { _, _ in
                 withAnimation(.linear(duration: 0.12)) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
@@ -611,7 +611,11 @@ struct CodeView: View {
     }
 
     private func processNextQueuedPrompt() {
+        // Race condition guard: kolla isStreaming FÖRE vi tar från kön
         guard !isStreaming, !queuedPrompts.isEmpty else { return }
+        // Sätt isStreaming direkt för att förhindra dubbla anrop om processNextQueuedPrompt
+        // anropas igen innan Task börjar köra
+        isStreaming = true
         let prompt = queuedPrompts.removeFirst()
         let model = selectedModel
         let agentMode = selectedAgent
@@ -622,7 +626,6 @@ struct CodeView: View {
             timestamp: Date()
         )
         withAnimation { messages.append(userMsg) }
-        isStreaming = true
 
         Task { @MainActor in
             let agentType = agentType(for: agentMode, prompt: prompt)
@@ -655,9 +658,9 @@ struct CodeView: View {
                 context: nil
             )
 
-            // Bedöm risk innan exekvering
+            // Bedöm risk innan exekvering (resultatet används för framtida riskvarningar)
             let changedFiles = contextManager.currentContext?.lastChangedFiles ?? []
-            let riskAssessment = riskPredictionEngine.assessRisk(for: prompt, changedFiles: changedFiles)
+            _ = riskPredictionEngine.assessRisk(for: prompt, changedFiles: changedFiles)
 
             // Generera thinking steps baserat på prompten
             let generatedSteps = await thinkingStepsGenerator.generateThinkingSteps(for: prompt, agent: agentType)
@@ -840,32 +843,39 @@ struct CodeView: View {
     }
 
     private func codeSystemPrompt(for agent: AgentType, context: String) -> String {
-        """
+        let professionLine = storage.settings.profession.isEmpty
+            ? ""
+            : "\n- Användarens roll: \(storage.settings.profession)"
+        let customLine = storage.settings.customInstructions.isEmpty
+            ? ""
+            : "\n- Anpassade instruktioner: \(storage.settings.customInstructions)"
+        let memoryLine = (storage.settings.memoryEnabled && !storage.settings.contextFile.isEmpty)
+            ? "\n- Sparad kontext: \(storage.settings.contextFile)"
+            : ""
+        let languageInstruction = storage.settings.language == "en"
+            ? "Svara på engelska."
+            : "Svara på svenska om inte användaren specifikt ber om ett annat språk."
+
+        return """
         \(SystemPrompts.forAgent(agent))
 
-        Användarpreferenser:
-        - Yrke/roll: \(storage.settings.profession.isEmpty ? "Ej angivet" : storage.settings.profession)
+        ANVÄNDARKONTEXT:\(professionLine)
         - Svarsformat: \(storage.settings.answerFormat.promptLabel)
-        - Svarslängd: \(storage.settings.answerLength.promptLabel)
-        - Standardspråk: \(storage.settings.language == "en" ? "engelska" : "svenska")
-        \(storage.settings.customInstructions.isEmpty ? "" : "- Anpassade instruktioner: \(storage.settings.customInstructions)")
-        \(storage.settings.memoryEnabled && !storage.settings.contextFile.isEmpty ? "- Sparad användarkontext: \(storage.settings.contextFile)" : "")
+        - Svarslängd: \(storage.settings.answerLength.promptLabel)\(customLine)\(memoryLine)
+        - Språk: \(languageInstruction)
 
-        IDE-arbetsflöde:
-        - Behandla detta som ett aktivt kodprojekt och agera som en senior autonom IDE/agent.
-        - Du har verktygsresultat nedan: GitHub repo, branch, filträd, relevanta filutdrag, commits och buildstatus.
-        - Läs verktygsresultaten innan du svarar. Gissa inte om något saknas; säg vilket verktygssteg/data som saknas.
-        - Arbeta i loop: 1) förstå målet, 2) identifiera relevanta filer, 3) hitta rotorsak/designbeslut, 4) ge minsta säkra ändring, 5) verifiera.
-        - Svara med minsta användbara nästa steg: konkret fix, diagnos, plan eller exakt kod. Undvik långa generella resonemang.
-        - Om du föreslår ändringar: ange exakt filväg, patch-liknande ändring, varför, risk, och verifieringskommando/test.
-        - Om du kan härleda en ändring från filutdragen: skriv den direkt som kodblock eller punktvis patch. Vänta inte på mer information i onödan.
-        - När kontexten innehåller filutdrag måste du använda dem före generella råd.
-        - Om du saknar en viktig fil: namnge exakt vilken fil och varför den behövs.
-        - För buggar/prestanda: prioritera rotorsak och konkret åtgärd över långa förklaringar.
-        - Om GitHub saknar repo/token/data: säg det kort och ge nästa konkreta steg i UI:t.
-        - Svara på svenska om användaren inte ber om annat språk.
-        - Skriv aldrig rollnamn som User, Human eller Assistant.
+        IDE-ARBETSFLÖDE — KRITISKA REGLER:
+        1. Läs repo-kontexten NOGA innan du svarar. Allt du behöver veta om koden finns där.
+        2. Om filutdrag finns: använd dem som primär källa. Generella råd är sekundärt.
+        3. Ge alltid det minsta korrekta nästa steget: konkret fix, exakt kod, eller tydlig diagnos.
+        4. Om du föreslår en kodändring: ange filväg, var i filen (rad/funktion), varför, och risk.
+        5. Om du saknar en kritisk fil: namnge den och förklara varför du behöver den.
+        6. För buggar: Rotorsak → Fix → Verifiering. Inte långa generella resonemang.
+        7. Om GitHub-data saknas (inget repo, ingen token): erkänn det kort och ge nästa UI-steg.
+        8. Skriv aldrig rollnamn som "User:", "Human:", eller "Assistant:".
+        9. Dina svar ska kännas som en senior kollega som genuint vill hjälpa — precist och varmt.
 
+        REPO-KONTEXT (verktygsresultat):
         \(context)
         """
     }
@@ -1038,7 +1048,7 @@ struct CodeView: View {
         let timeoutNanoseconds = UInt64(seconds * 1_000_000_000)
 
         return try await withThrowingTaskGroup(of: T?.self) { group in
-            let operationTask = group.addTaskUnlessCancelled {
+            _ = group.addTaskUnlessCancelled {
                 do {
                     return try await operation()
                 } catch {
@@ -1046,7 +1056,7 @@ struct CodeView: View {
                 }
             }
 
-            let timeoutTask = group.addTaskUnlessCancelled {
+            _ = group.addTaskUnlessCancelled {
                 try await Task.sleep(nanoseconds: timeoutNanoseconds)
                 return nil  // timeout signal
             }
@@ -1077,19 +1087,53 @@ struct CodeView: View {
     }
 
     private func initialAgentSteps(agent: AgentType, context: String) -> [Message.ThinkingStep] {
-        [
-            Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
-            Message.ThinkingStep(title: github.currentRepo == nil ? "Ingen repo vald" : "Läste repo och branch", isComplete: true),
-            Message.ThinkingStep(title: context.contains("Filutdrag för analys") ? "Analyserar filutdrag" : "Förbereder svar", isComplete: false, isAnimating: true)
+        let hasRepo = github.currentRepo != nil
+        let hasSnippets = context.contains("Filutdrag för analys")
+
+        let repoStep: String
+        if !hasRepo {
+            repoStep = "Ingen repo kopplad — arbetar utan filkontext"
+        } else if hasSnippets {
+            repoStep = "Hämtade relevanta filer och utdrag"
+        } else {
+            repoStep = "Läste repo-struktur och branch"
+        }
+
+        let finalStep: String
+        switch agent {
+        case .debug:     finalStep = hasSnippets ? "Analyserar koden för felorsak" : "Analyserar felbeskrivningen"
+        case .coder:     finalStep = hasSnippets ? "Planerar implementation mot koden" : "Skriver implementation"
+        case .architect: finalStep = "Studerar systemets struktur"
+        case .plan:      finalStep = "Bryter ned uppgiften i steg"
+        case .chat:      finalStep = "Formulerar svar"
+        case .auto:      finalStep = "Koordinerar rätt approach"
+        }
+
+        return [
+            Message.ThinkingStep(title: agentActivationLabel(agent), isComplete: true),
+            Message.ThinkingStep(title: repoStep, isComplete: true),
+            Message.ThinkingStep(title: finalStep, isComplete: false, isAnimating: true)
         ]
     }
 
     private func startingAgentSteps(agent: AgentType) -> [Message.ThinkingStep] {
         [
-            Message.ThinkingStep(title: "Router valde \(agent.displayName)", isComplete: true),
-            Message.ThinkingStep(title: "Samlar repo- och filkontext", isComplete: false, isAnimating: true),
-            Message.ThinkingStep(title: "Förbereder svar", isComplete: false, isAnimating: false)
+            Message.ThinkingStep(title: agentActivationLabel(agent), isComplete: true),
+            Message.ThinkingStep(title: "Hämtar repo-kontext och filer", isComplete: false, isAnimating: true),
+            Message.ThinkingStep(title: "Förbereder analys", isComplete: false, isAnimating: false)
         ]
+    }
+
+    /// Skapar ett naturligt, varmt aktiveringsmeddelande per agent.
+    private func agentActivationLabel(_ agent: AgentType) -> String {
+        switch agent {
+        case .auto:      return "Analyserar och väljer rätt approach"
+        case .architect: return "Arkitekt aktiv — tittar på helhetsbilden"
+        case .coder:     return "Kodare aktiv — redo att implementera"
+        case .debug:     return "Debugger aktiv — spårar felet"
+        case .plan:      return "Planerare aktiv — strukturerar arbetet"
+        case .chat:      return "Mentor aktiv — förbereder förklaring"
+        }
     }
 
     private func mergedThinking(existing: [Message.ThinkingStep]?, generated: [Message.ThinkingStep]) -> [Message.ThinkingStep]? {
