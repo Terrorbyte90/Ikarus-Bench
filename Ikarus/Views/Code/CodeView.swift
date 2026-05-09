@@ -1141,16 +1141,15 @@ struct CodeView: View {
     /// Hämtar upp till 4 filinnehåll parallellt med async let (opt #8).
     /// Kör på MainActor eftersom GitHubService är MainActor-isolerad.
     private func parallelFileSnippets(ownerRepo: String, branch: String, files: [String]) async -> [String] {
-        let optionals: [String?] = Array(files.prefix(4).map { Optional($0) })
-        let path0: String? = optionals.count > 0 ? optionals[0] : nil
-        let path1: String? = optionals.count > 1 ? optionals[1] : nil
-        let path2: String? = optionals.count > 2 ? optionals[2] : nil
-        let path3: String? = optionals.count > 3 ? optionals[3] : nil
+        // Fixed-arity async let is required for true parallelism in Swift concurrency.
+        // fetchSnippet returns nil for out-of-range paths, so fewer than 4 files is safe.
+        let capped = files.prefix(4)
+        let p = (0..<4).map { capped.indices.contains($0) ? capped[capped.startIndex + $0] : nil }
 
-        async let r0 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path0)
-        async let r1 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path1)
-        async let r2 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path2)
-        async let r3 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: path3)
+        async let r0 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: p[0])
+        async let r1 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: p[1])
+        async let r2 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: p[2])
+        async let r3 = fetchSnippet(ownerRepo: ownerRepo, branch: branch, path: p[3])
 
         return await [r0, r1, r2, r3].compactMap { $0 }
     }
@@ -1260,6 +1259,8 @@ struct CodeView: View {
             // Consume exactly the first result, then cancel the losing task.
             // The old while-loop could exit silently if both tasks were cancelled
             // before completing, leaving the function hanging forever.
+            // nil here always means the timeout task fired — T is non-optional,
+            // so the operation task can never produce nil.
             let first = try await group.next()
             group.cancelAll()
             guard let value = first ?? nil else { throw CodeAgentError.timeout }
