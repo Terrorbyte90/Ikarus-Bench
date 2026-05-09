@@ -4,7 +4,7 @@ import SwiftUI
 /// Onboarding (första gången) → MainTabView
 struct RootView: View {
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @StateObject private var storage = StorageService.shared
+    @ObservedObject private var storage = StorageService.shared
 
     var body: some View {
         if hasCompletedOnboarding {
@@ -144,7 +144,8 @@ struct OnboardingView: View {
             withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.2)) {
                 showContent = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 400_000_000)
                 pulse = true
             }
         }

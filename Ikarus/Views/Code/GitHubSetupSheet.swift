@@ -24,6 +24,7 @@ struct GitHubSetupSheet: View {
     @State private var errorMessage: String? = nil
     @State private var statusMessage: String? = nil
     @State private var errorDismissTask: Task<Void, Never>? = nil
+    @State private var statusDismissTask: Task<Void, Never>? = nil
 
     // New project
     @State private var newRepoName: String = ""
@@ -686,6 +687,7 @@ struct GitHubSetupSheet: View {
 
     private func performSearch() {
         guard !repoQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !isSearching else { return }
         isSearching = true
         errorMessage = nil
         statusMessage = nil
@@ -821,25 +823,21 @@ struct GitHubSetupSheet: View {
         errorDismissTask = Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             await MainActor.run {
-                withAnimation(Theme.defaultAnimation) {
-                    errorMessage = nil
-                }
+                withAnimation(Theme.defaultAnimation) { errorMessage = nil }
             }
         }
     }
 
     private func showStatus(_ message: String) {
-        errorDismissTask?.cancel()
+        statusDismissTask?.cancel()
         withAnimation(Theme.defaultAnimation) {
             errorMessage = nil
             statusMessage = message
         }
-        errorDismissTask = Task {
+        statusDismissTask = Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             await MainActor.run {
-                withAnimation(Theme.defaultAnimation) {
-                    statusMessage = nil
-                }
+                withAnimation(Theme.defaultAnimation) { statusMessage = nil }
             }
         }
     }

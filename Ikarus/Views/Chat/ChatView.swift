@@ -755,13 +755,19 @@ struct ChatView: View {
         await MainActor.run { isCompressing = true }
         defer { Task { await MainActor.run { self.isCompressing = false } } }
 
-        let conversationText = await MainActor.run {
-            messages.suffix(10)
+        let (conversationText, compressionSlug) = await MainActor.run {
+            let text = messages.suffix(10)
                 .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .map { "\($0.role == .user ? "Användare" : "Ikarus"): \(String($0.content.prefix(600)))" }
                 .joined(separator: "\n\n")
+            // Use the user's selected model for compression if it's a cloud model;
+            // otherwise pick the first available cloud model to avoid sending to a local endpoint.
+            let slug = selectedModel.isLocal
+                ? (AIModel.allModels.first(where: { !$0.isLocal })?.openRouterSlug ?? selectedModel.openRouterSlug)
+                : selectedModel.openRouterSlug
+            return (text, slug)
         }
-        guard !conversationText.isEmpty else { return }
+        guard !conversationText.isEmpty, !compressionSlug.isEmpty else { return }
 
         let prompt = """
         Analysera denna konversation och returnera JSON:
@@ -782,7 +788,7 @@ struct ChatView: View {
                     OpenRouterMessage(role: "system", content: "Du komprimerar konversationshistorik till minnen och kontext. Returnera bara JSON."),
                     OpenRouterMessage(role: "user", content: prompt)
                 ],
-                model: "openai/gpt-oss-120b",
+                model: compressionSlug,
                 temperature: 0.1,
                 maxTokens: 1200
             )
@@ -1154,7 +1160,7 @@ private struct IkarusProTitle: View {
         }
         .font(.system(size: 30, weight: .regular))
         .onAppear {
-            withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
+            withAnimation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true)) {
                 shimmer = true
             }
         }
