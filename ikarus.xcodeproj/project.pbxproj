@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		9B3DAE112FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Resources */ = {isa = PBXBuildFile; fileRef = 9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */; };
 		9B3DAE122FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 9B3DAE102FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -139,7 +138,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				9B3DAE112FA8A00100C0B65F /* Ikarus/Vendor/llama.xcframework in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
