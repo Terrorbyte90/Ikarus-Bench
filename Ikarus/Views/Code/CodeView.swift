@@ -661,6 +661,10 @@ struct CodeView: View {
 
     /// Clears conversation and thread with confirmation.
     private func clearConversation() {
+        // Reset isStreaming so the input bar becomes active immediately.
+        // Any in-flight Task will still finish, but updateCodeMessage silently
+        // skips writes once its message ID is no longer in the array.
+        isStreaming = false
         messages = []
         queuedPrompts = []
         currentThread = nil
@@ -1253,18 +1257,13 @@ struct CodeView: View {
                 return nil  // timeout signal
             }
 
-            defer { group.cancelAll() }
-
-            while let result = try await group.next() {
-                if let value = result {
-                    return value
-                } else {
-                    // Timeout reached — kastar CodeAgentError som är LocalizedError
-                    throw CodeAgentError.timeout
-                }
-            }
-
-            throw CodeAgentError.timeout
+            // Consume exactly the first result, then cancel the losing task.
+            // The old while-loop could exit silently if both tasks were cancelled
+            // before completing, leaving the function hanging forever.
+            let first = try await group.next()
+            group.cancelAll()
+            guard let value = first ?? nil else { throw CodeAgentError.timeout }
+            return value
         }
     }
 
@@ -1407,16 +1406,16 @@ struct CodeView: View {
             currentThread = thread
             storage.addThread(thread)
         } else {
-            currentThread?.preview = String(preview.prefix(140))
-            currentThread?.timestamp = Date()
-            currentThread?.messages = messages
-            currentThread?.isCodeThread = true
-            currentThread?.repoName = repo?.fullName
-            currentThread?.branchName = github.selectedBranch ?? repo?.selectedBranch ?? repo?.defaultBranch
-            currentThread?.isPushed = repo != nil
-            if let currentThread {
-                storage.updateThread(currentThread)
-            }
+            guard var thread = currentThread else { return }
+            thread.preview = String(preview.prefix(140))
+            thread.timestamp = Date()
+            thread.messages = messages
+            thread.isCodeThread = true
+            thread.repoName = repo?.fullName
+            thread.branchName = github.selectedBranch ?? repo?.selectedBranch ?? repo?.defaultBranch
+            thread.isPushed = repo != nil
+            currentThread = thread
+            storage.updateThread(thread)
         }
     }
 

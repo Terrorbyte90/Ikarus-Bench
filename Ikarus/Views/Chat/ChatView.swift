@@ -450,7 +450,7 @@ struct ChatView: View {
                     }
                 }
             }
-            .onChange(of: messages.last?.content ?? "") { _, _ in
+            .onChange(of: messages.last?.content.count ?? 0) { _, _ in
                 guard let lastMessage = messages.last, lastMessage.isStreaming else { return }
                 let now = Date()
                 // Optimering 7: throttle sänkt från 250ms till 100ms för smidigare streaming
@@ -468,6 +468,10 @@ struct ChatView: View {
     private func sendMessage() {
         guard !isGenerating else { return }
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty || !pendingAttachments.isEmpty else { return }
+        guard selectedModel.id != "fallback" else {
+            showErrorBanner("Ingen modell tillgänglig. Kontrollera modelllistan i inställningarna.")
+            return
+        }
 
         // Optimering 8: validera antal attachments
         if pendingAttachments.count > Self.maxAttachmentCount {
@@ -996,7 +1000,7 @@ private extension AIModel {
             ?? AIModel(
                 id: "fallback",
                 name: "Standardmodell",
-                openRouterSlug: "openai/gpt-oss-120b",
+                openRouterSlug: "",
                 subtitle: "Fallback",
                 inputPricePerMillion: 0,
                 outputPricePerMillion: 0,
