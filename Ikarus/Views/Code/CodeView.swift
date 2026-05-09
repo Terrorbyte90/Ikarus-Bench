@@ -14,14 +14,9 @@ struct CodeView: View {
     @ObservedObject private var smartRouter = SmartAgentRouter.shared
     @ObservedObject private var contextManager = CodeContextManager.shared
     @ObservedObject private var conversationMemory = ConversationMemory.shared
-    @ObservedObject private var dependencyAnalyzer = CodeDependencyAnalyzer.shared
-    @ObservedObject private var qualityGate = CodeQualityGate.shared
-    @ObservedObject private var predictiveSuggestions = PredictiveSuggestions.shared
     @ObservedObject private var conversationIntelligence = ConversationIntelligence.shared
-    @ObservedObject private var riskPredictionEngine = RiskPredictionEngine.shared
     @ObservedObject private var architectureIntelligence = ArchitectureIntelligence.shared
     @ObservedObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
-    @ObservedObject private var thinkingStepsGenerator = ThinkingStepsGenerator.shared
     @ObservedObject private var promptTemplateService = PromptTemplateService.shared
     @ObservedObject private var errorRecoveryManager = ErrorRecoveryManager.shared
     @ObservedObject private var conversationExporter = ConversationExporter.shared
@@ -43,6 +38,7 @@ struct CodeView: View {
     @State private var githubError: String?
     @State private var keyboardFrame: CGRect = .zero
     @State private var queuedPrompts: [String] = []
+    @State private var lastBuildRefresh: Date = .distantPast
     @FocusState private var inputFocused: Bool
 
     private let teal        = Color(hex: "2A7A7F")
@@ -117,15 +113,16 @@ struct CodeView: View {
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             // Gesture controls: Swipe to change agents
+            // Kräver att draget är övervägande horisontellt för att inte störa vertikal scrollning
             .gesture(
                 DragGesture()
                     .onEnded { value in
-                        let threshold: CGFloat = 50
-                        if value.translation.width > threshold {
-                            // Swipe right: Previous agent
+                        let h = abs(value.translation.width)
+                        let v = abs(value.translation.height)
+                        guard h > v, h > 50 else { return }
+                        if value.translation.width > 50 {
                             swipeAgent(direction: .previous)
-                        } else if value.translation.width < -threshold {
-                            // Swipe left: Next agent
+                        } else if value.translation.width < -50 {
                             swipeAgent(direction: .next)
                         }
                     }
@@ -382,42 +379,6 @@ struct CodeView: View {
         }
     }
 
-    private func quickStartCard(icon: String, title: String, subtitle: String, color: Color) -> some View {
-        Button {
-            if let mode = AgentMode(rawValue: title) {
-                selectedAgent = mode
-            }
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(color.opacity(0.12))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: icon)
-                        .font(.system(size: 16))
-                        .foregroundColor(color)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(textPrimary)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(textMuted)
-                }
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 12))
-                    .foregroundColor(textFaint)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Message List
     private var messageList: some View {
         ScrollViewReader { proxy in
@@ -661,20 +622,8 @@ struct CodeView: View {
                 context: nil
             )
 
-            // Bedöm risk innan exekvering (resultatet används för framtida riskvarningar)
-            let changedFiles = contextManager.currentContext?.lastChangedFiles ?? []
-            _ = riskPredictionEngine.assessRisk(for: prompt, changedFiles: changedFiles)
-
-            // Generera thinking steps baserat på prompten
-            let generatedSteps = await thinkingStepsGenerator.generateThinkingSteps(for: prompt, agent: agentType)
-
             do {
                 updateCodeMessage(id: assistantMessageId) { message in
-                    message.thinkingSteps = generatedSteps.isEmpty ? [
-                        Message.ThinkingStep(title: "Analyserar prompt", isComplete: false, isAnimating: true),
-                        Message.ThinkingStep(title: "Samlar kontext", isComplete: false, isAnimating: false),
-                        Message.ThinkingStep(title: "Förbereder svar", isComplete: false, isAnimating: false)
-                    ] : generatedSteps
                     message.isStreaming = true
                 }
                 let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
@@ -775,16 +724,15 @@ struct CodeView: View {
                 // Hantera fel med recovery strategy
                 let recovery = errorRecoveryManager.handleAPIError(error, primaryModel: model.openRouterSlug)
 
-                var errorMessage = "⚠️ Fel uppstod: \(recovery.error)\n\n"
-                errorMessage += "**Återhämtningsstrategi:**\n"
+                var errorMessage = "Fel uppstod: \(recovery.error)\n\nÅterhämtningsstrategi:\n"
                 for (idx, step) in recovery.recoverySteps.enumerated() {
                     errorMessage += "\(idx + 1). \(step)\n"
                 }
 
                 if errorRecoveryManager.shouldRetry() {
-                    errorMessage += "\n🔄 Försöker igen (försök \(recovery.retryCount)/3)..."
+                    errorMessage += "\nFörsöker igen (försök \(recovery.retryCount)/3)..."
                 } else {
-                    errorMessage += "\n❌ Max försök nådd. Kontrollera inställningarna."
+                    errorMessage += "\nMax försök nått. Kontrollera inställningarna."
                 }
 
                 updateCodeMessage(id: assistantMessageId) { message in
@@ -801,11 +749,11 @@ struct CodeView: View {
                     feedback: .rejected
                 )
 
-                // Automatic retry med exponential backoff om möjligt
+                // Automatic retry med exponential backoff — använder Task @MainActor istället för DispatchQueue
                 if errorRecoveryManager.shouldRetry() {
                     let waitTime = errorRecoveryManager.backoffWaitTime()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + waitTime) {
-                        // Re-queue the prompt för retry
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: UInt64(waitTime * 1_000_000_000))
                         self.queuedPrompts.insert(prompt, at: 0)
                         self.processNextQueuedPrompt()
                     }
@@ -901,7 +849,9 @@ struct CodeView: View {
 
     private func recentCodeMessages(excludingLastAssistant: Bool, excludingLatestUser: Bool = false) -> [OpenRouterMessage] {
         var history = messages
-        if excludingLastAssistant, history.last?.role == .assistant, history.last?.content.isEmpty == true {
+        // Ta bort det sista assistant-meddelandet om det är tomt ELLER pågår streaming (delvis innehåll)
+        if excludingLastAssistant, let last = history.last, last.role == .assistant,
+           last.content.isEmpty == true || last.isStreaming == true {
             history.removeLast()
         }
         if excludingLatestUser, history.last?.role == .user {
@@ -1158,6 +1108,9 @@ struct CodeView: View {
     }
 
     private func refreshBuildStatus() {
+        let now = Date()
+        guard now.timeIntervalSince(lastBuildRefresh) > 5 else { return }
+        lastBuildRefresh = now
         Task {
             buildStatus = await github.getBuildStatus()
             githubError = nil

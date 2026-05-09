@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct ChatView: View {
-    @StateObject private var openRouterService = OpenRouterService.shared
-    @StateObject private var storageService = StorageService.shared
-    @StateObject private var costTracker = CostTrackerService.shared
+    @ObservedObject private var openRouterService = OpenRouterService.shared
+    @ObservedObject private var storageService = StorageService.shared
+    @ObservedObject private var costTracker = CostTrackerService.shared
 
     @State private var messages: [Message]
     @State private var currentThread: ConversationThread?
@@ -22,6 +22,7 @@ struct ChatView: View {
     @State private var showDiscover = false
     @State private var lastStreamScroll = Date.distantPast
     @State private var lastCompressedMessageCount: Int = 0
+    @State private var latestUserMessageId: String = ""
     @FocusState private var inputFocused: Bool
 
     private let teal = Color(hex: "2A7A7F")
@@ -96,6 +97,9 @@ struct ChatView: View {
                 Task { await compressIfNeeded() }
             }
         }
+        .onChange(of: selectedMode) { _, _ in
+            hideKeyboard()
+        }
     }
 
     private var chatSurface: some View {
@@ -114,9 +118,12 @@ struct ChatView: View {
                 } else {
                     ZStack(alignment: .bottom) {
                         if messages.isEmpty {
-                            emptyState
-                            if !inputFocused && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                promptChips
+                            VStack(spacing: 0) {
+                                emptyState
+                                if !inputFocused && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    promptChips
+                                        .padding(.bottom, 8)
+                                }
                             }
                         } else {
                             messagesList
@@ -235,9 +242,9 @@ struct ChatView: View {
                 .scaleEffect(orbAppeared ? 1 : 0.96)
 
             Spacer()
-            Spacer().frame(height: 110)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 200)
     }
 
     // MARK: - Prompt Chips (snabbförslag)
@@ -326,6 +333,7 @@ struct ChatView: View {
         let outgoingAttachments = pendingAttachments
         let userMessage = Message(role: .user, content: inputText, attachments: outgoingAttachments.isEmpty ? nil : outgoingAttachments)
         messages.append(userMessage)
+        latestUserMessageId = userMessage.id
         let userInput = inputText
         inputText = ""
         pendingAttachments = []
@@ -390,11 +398,12 @@ struct ChatView: View {
 
             // Build messages with enhanced prompt
             let modelInput = Self.promptWithAttachmentContext(enhancedPrompt, attachments: outgoingAttachments)
+            let capturedLatestUserMessageId = await MainActor.run { self.latestUserMessageId }
             let remoteMessages = await MainActor.run {
                 [OpenRouterMessage(role: "system", content: systemPrompt)]
                 + self.compactChatHistory(
                     excludingAssistantId: assistantMessageId,
-                    latestUserInput: userInput,
+                    latestUserMessageId: capturedLatestUserMessageId,
                     latestModelInput: modelInput
                 )
             }
@@ -632,9 +641,18 @@ struct ChatView: View {
         }
     }
 
+    private func threadTitle(from userInput: String) -> String {
+        guard userInput.count > 48 else { return userInput }
+        let truncated = String(userInput.prefix(48))
+        if let lastSpace = truncated.lastIndex(of: " ") {
+            return String(truncated[..<lastSpace]) + "..."
+        }
+        return truncated + "..."
+    }
+
     private func persistCurrentChatThread(userInput: String) {
         if currentThread == nil {
-            let thread = ConversationThread(title: String(userInput.prefix(50)), preview: userInput, messages: messages)
+            let thread = ConversationThread(title: threadTitle(from: userInput), preview: userInput, messages: messages)
             currentThread = thread
             storageService.addThread(thread)
         } else {
@@ -653,7 +671,7 @@ struct ChatView: View {
         return "\(prompt)\n\nBilagor:\n\(names)"
     }
 
-    private func compactChatHistory(excludingAssistantId: String, latestUserInput: String, latestModelInput: String? = nil) -> [OpenRouterMessage] {
+    private func compactChatHistory(excludingAssistantId: String, latestUserMessageId: String, latestModelInput: String? = nil) -> [OpenRouterMessage] {
         messages
             .filter { $0.id != excludingAssistantId }
             .filter { $0.role == .user || $0.role == .assistant }
@@ -661,7 +679,7 @@ struct ChatView: View {
             .suffix(6)
             .map { message in
                 let content: String
-                if message.role == .user && message.content == latestUserInput {
+                if message.role == .user && message.id == latestUserMessageId {
                     content = latestModelInput ?? Self.promptWithAttachmentContext(message.content, attachments: message.attachments ?? [])
                 } else {
                     content = compactHistoryContent(message.content, limit: message.role == .assistant ? 1_600 : 1_200)
@@ -753,7 +771,7 @@ private enum ChatNavigationScreen {
 }
 
 private struct ChatParameterSheet: View {
-    @StateObject private var storage = StorageService.shared
+    @ObservedObject private var storage = StorageService.shared
     let model: AIModel
 
     private let teal = Color(hex: "2A7A7F")
