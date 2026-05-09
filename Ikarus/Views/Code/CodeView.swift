@@ -414,15 +414,16 @@ struct CodeView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: 8) {
                     ForEach(messages) { msg in
-                        MessageBubble(message: msg)
+                        ConversationalMessage(message: msg)
                             .id(msg.id)
                     }
                     Color.clear.frame(height: 12).id("bottom")
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
             }
             .scrollDismissesKeyboard(.interactively)
             .contentShape(Rectangle())
