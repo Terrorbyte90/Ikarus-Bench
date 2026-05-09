@@ -701,21 +701,24 @@ struct ChatView: View {
         update(&messages[index])
     }
 
-    // Optimering 10: dynamisk timing för thinking-labels baserat på hur snabbt prompt-enhancing körs
     @MainActor
     private func playThinkingLabels(_ labels: [String], assistantMessageId: String) async {
         let visibleLabels = Array(labels.prefix(3))
-        // Första label visas direkt, sedan adaptiv paus
-        for index in visibleLabels.indices {
+        var index = 0
+        // Loop through labels until content arrives or streaming completes.
+        // This prevents the last label from appearing "stuck" on slow connections.
+        while true {
             guard !thinkingLabelsSuperseded else { return }
             guard let message = messages.first(where: { $0.id == assistantMessageId }),
                   message.isStreaming && message.content.isEmpty else { return }
-            updateAssistantMessage(id: assistantMessageId) { message in
-                message.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
+            updateAssistantMessage(id: assistantMessageId) { msg in
+                msg.thinkingSteps = chatThinkingSteps(visibleLabels, activeIndex: index)
             }
-            // Första steget direkt, resterande med kortare 300ms paus (tidigare 400ms)
-            if index < visibleLabels.count - 1 {
-                try? await Task.sleep(nanoseconds: 300_000_000)
+            index = (index + 1) % visibleLabels.count
+            do {
+                try await Task.sleep(nanoseconds: 750_000_000)
+            } catch {
+                return
             }
         }
     }

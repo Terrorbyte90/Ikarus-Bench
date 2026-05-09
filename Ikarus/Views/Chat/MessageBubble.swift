@@ -110,19 +110,19 @@ struct MessageBubble: View {
         }
     }
 
-    // MARK: - Thought Text View
-    /// Plain sequential text — no icons, no cards
+    // MARK: - Thought Indicator View
+    /// Premium single-step indicator with arc spinner and animated dots.
     @ViewBuilder
     private func thoughtTextView(_ steps: [Message.ThinkingStep]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(steps) { step in
-                Text(step.title)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundColor(step.isAnimating ? textPrimary : textFaint)
-                    .opacity(step.isComplete || step.isAnimating ? 1.0 : 0.0)
-                    .animation(.easeIn(duration: 0.3), value: step.isComplete || step.isAnimating)
+        let active = steps.first(where: { $0.isAnimating }) ?? steps.last
+        Group {
+            if let step = active {
+                ThinkingIndicatorRow(label: step.title, teal: teal, textPrimary: textPrimary)
+                    .id(step.title)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.28), value: active?.title)
     }
 
     // MARK: - Content View
@@ -566,6 +566,54 @@ struct MessageBubble: View {
         }
 
         root.present(controller, animated: true)
+    }
+}
+
+// MARK: - Thinking Indicator
+
+private struct ThinkingIndicatorRow: View {
+    let label: String
+    let teal: Color
+    let textPrimary: Color
+
+    @State private var spin: Bool = false
+    @State private var dotCount: Int = 0
+    @State private var dotTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .trim(from: 0, to: 0.72)
+                .stroke(teal, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .frame(width: 14, height: 14)
+                .rotationEffect(.degrees(spin ? 360 : 0))
+                .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spin)
+
+            Text(label + dots)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(textPrimary.opacity(0.62))
+        }
+        .onAppear {
+            spin = true
+            startDots()
+        }
+        .onDisappear {
+            dotTask?.cancel()
+        }
+    }
+
+    private var dots: String { String(repeating: ".", count: dotCount + 1) }
+
+    private func startDots() {
+        dotTask?.cancel()
+        dotTask = Task { @MainActor in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 450_000_000)
+                    dotCount = (dotCount + 1) % 3
+                } catch { return }
+            }
+        }
     }
 }
 

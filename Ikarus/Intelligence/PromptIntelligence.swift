@@ -152,7 +152,7 @@ final class PromptIntelligence: ObservableObject {
         if lower.contains("kom ihåg") || lower.contains("minns") || lower.contains("minne") {
             return ["Tolkar minne", "Sparar kontext", "Formar svar"]
         }
-        return ["Läser kontext", "Förbättrar prompt", "Tänker klart"]
+        return ["Läser kontext", "Förbättrar prompt", "Formar svar"]
     }
 
     // MARK: - firstResult helper
