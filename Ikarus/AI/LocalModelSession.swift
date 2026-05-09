@@ -18,12 +18,12 @@ final class LocalModelSession: ObservableObject {
         self.modelId = modelId
         self.currentModelId = modelId
         ModelLoadCoordinator.shared.register(owner: .localSession, modelId: modelId) { [weak self] in
-            // Synchronous unload without semaphore deadlock risk:
-            // if already on main thread, run inline; otherwise hop synchronously to main.
+            // Avoid deadlock: Use async dispatch to main thread instead of sync
+            // This prevents blocking when called from background model loading thread
             if Foundation.Thread.isMainThread {
                 self?.unloadModel()
             } else {
-                DispatchQueue.main.sync {
+                Task { @MainActor in
                     self?.unloadModel()
                 }
             }

@@ -20,9 +20,15 @@ class GitHubService: ObservableObject {
     private var fileContentCache: [String: (date: Date, content: String)] = [:]
     private var commitsCache: [String: (date: Date, commits: [GitHubCommitSummary])] = [:]
     private let cacheTTL: TimeInterval = 120
+    private var buildStatusMonitorTimer: Timer?
 
     private init() {
         restoreSelection()
+    }
+
+    deinit {
+        buildStatusMonitorTimer?.invalidate()
+        buildStatusMonitorTimer = nil
     }
 
     var isConfigured: Bool {
@@ -374,12 +380,17 @@ class GitHubService: ObservableObject {
     // MARK: - Smart Hooks
     @MainActor
     func monitorBuildStatusChanges() {
-        // Periodisk polling av build status
-        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        buildStatusMonitorTimer?.invalidate()
+        buildStatusMonitorTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.updateBuildStatusIfNeeded()
             }
         }
+    }
+
+    func stopMonitoringBuildStatus() {
+        buildStatusMonitorTimer?.invalidate()
+        buildStatusMonitorTimer = nil
     }
 
     private func updateBuildStatusIfNeeded() async {

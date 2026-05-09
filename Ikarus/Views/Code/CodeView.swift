@@ -131,6 +131,11 @@ struct CodeView: View {
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
         }
+        .onChange(of: showGitHubSetup) { isShown in
+            if !isShown {
+                github.stopMonitoringBuildStatus()
+            }
+        }
         .sheet(isPresented: $showModelSelector) {
             ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
                 .presentationDetents([.medium, .large])
@@ -1030,19 +1035,34 @@ struct CodeView: View {
     }
 
     private func withTimeout<T>(seconds: Double, operation: @escaping () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
+        let timeoutNanoseconds = UInt64(seconds * 1_000_000_000)
+
+        return try await withThrowingTaskGroup(of: T?.self) { group in
+            let operationTask = group.addTaskUnlessCancelled {
+                do {
+                    return try await operation()
+                } catch {
+                    throw error
+                }
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw CodeAgentError.timeout
+
+            let timeoutTask = group.addTaskUnlessCancelled {
+                try await Task.sleep(nanoseconds: timeoutNanoseconds)
+                return nil  // timeout signal
             }
-            guard let result = try await group.next() else {
-                throw CodeAgentError.timeout
+
+            defer { group.cancelAll() }
+
+            while let result = try await group.next() {
+                if let value = result {
+                    return value
+                } else {
+                    // Timeout reached
+                    throw CodeAgentError.timeout
+                }
             }
-            group.cancelAll()
-            return result
+
+            throw CodeAgentError.timeout
         }
     }
 

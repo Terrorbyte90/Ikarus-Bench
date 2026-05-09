@@ -178,18 +178,15 @@ struct BuildProgressBar: View {
 
     private func startProgress() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { timer in
-            DispatchQueue.main.async {
-                guard progress < 0.9 else {
-                    timer.invalidate()
-                    self.timer = nil
-                    return
-                }
-            if progress < 0.9 {
-                progress += Double.random(in: 0.05...0.15)
-                progress = min(progress, 0.9)
-                }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { _ in
+            guard self.progress < 0.9 else {
+                self.timer?.invalidate()
+                self.timer = nil
+                return
             }
+
+            self.progress += Double.random(in: 0.05...0.15)
+            self.progress = min(self.progress, 0.9)
         }
     }
 }

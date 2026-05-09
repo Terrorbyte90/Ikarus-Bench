@@ -329,7 +329,11 @@ struct AIModel: Identifiable, Hashable, Codable {
             isPro: false,
             isMax: false,
             isLocal: false
-        ),
+        )
+    ]
+
+    // MARK: - Lokala modeller (Lazy-loaded endast när användarens väljer dem)
+    static let localModels: [AIModel] = [
         AIModel(
             id: "apple-on-device",
             name: "Apple On-Device",
@@ -345,9 +349,9 @@ struct AIModel: Identifiable, Hashable, Codable {
         ),
         AIModel(
             id: "qwen1.7b",
-            name: "Qwen1.7B",
+            name: "Qwen1.7B (Betaversion)",
             openRouterSlug: "local/qwen1.7b",
-            subtitle: "Lokal modell · Ingen API-kostnad",
+            subtitle: "Lokal modell · Ingen API-kostnad · Beta",
             inputPricePerMillion: 0.00,
             outputPricePerMillion: 0.00,
             iconName: "qwen",
