@@ -5,7 +5,7 @@ struct ModelSelectorSheet: View {
     var availableModels: [AIModel] = AIModel.allModels
     var showsThinkingToggle: Bool = true
     @Environment(\.dismiss) var dismiss
-    @StateObject private var storage = StorageService.shared
+    @ObservedObject private var storage = StorageService.shared
     @State private var searchText = ""
 
     private let teal = Color(hex: "2A7A7F")
@@ -158,8 +158,6 @@ private struct ModelRowButton: View {
     let priceLine: String
     let onTap: () -> Void
 
-    @State private var isPressed = false
-
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
@@ -202,14 +200,9 @@ private struct ModelRowButton: View {
             .padding(.vertical, 13)
             .background(isSelected ? Color(hex: "F7F7F4") : Color.white)
         }
-        .buttonStyle(.plain)
-        .scaleEffect(isPressed ? 0.98 : 1.0)
-        .animation(.spring(response: 0.22, dampingFraction: 0.65), value: isPressed)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in isPressed = true }
-                .onEnded { _ in isPressed = false }
-        )
+        // Use ButtonStyle for press animation — DragGesture(minimumDistance:0) would
+        // steal every touch from the parent ScrollView and block scrolling.
+        .buttonStyle(ScaleButtonStyle())
     }
 
     private func modelBadge(_ text: String, color: Color) -> some View {
@@ -220,6 +213,14 @@ private struct ModelRowButton: View {
             .padding(.vertical, 2)
             .background(color)
             .clipShape(Capsule())
+    }
+}
+
+private struct ScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.65), value: configuration.isPressed)
     }
 }
 
