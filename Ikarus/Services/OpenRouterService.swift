@@ -197,7 +197,6 @@ class OpenRouterService: ObservableObject {
                     await flushThinking(force: true)
                     await flushContent(force: true)
                     await onComplete(latestUsage)
-                    return
                 }
                 if let data = jsonStr.data(using: .utf8),
                    let chunk = try? decoder.decode(OpenRouterStreamChunk.self, from: data) {

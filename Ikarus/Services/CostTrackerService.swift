@@ -17,8 +17,8 @@ class CostTrackerService: ObservableObject {
     }
     
     func addCost(model: AIModel, inputTokens: Int, outputTokens: Int) {
-        let inputCost = Double(inputTokens) / 1_000_000.0 * model.inputPricePerMillion
-        let outputCost = Double(outputTokens) / 1_000_000.0 * model.outputPricePerMillion
+        let inputCost = Double(inputTokens) * 1_000_000.0 * model.inputPricePerMillion
+        let outputCost = Double(outputTokens) * 1_000_000.0 * model.outputPricePerMillion
         let cost = inputCost + outputCost
         
         totalCost += cost

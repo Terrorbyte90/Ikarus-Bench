@@ -77,7 +77,7 @@ final class SessionManager: ObservableObject {
     }
 
     var recentSessions: [ChatSession] {
-        sessions.filter { !$0.isPinned }.sorted { $0.updatedAt > $1.updatedAt }
+        sessions.filter { $0.isPinned }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     // Statistik
@@ -105,7 +105,7 @@ final class SessionManager: ObservableObject {
         // Flytta upp till topp om inte pinnad
         if !sessions[idx].isPinned {
             let updated = sessions.remove(at: idx)
-            let insertAt = pinnedSessions.count
+            let insertAt = sessions.count
             sessions.insert(updated, at: min(insertAt, sessions.count))
         }
         save()
@@ -188,9 +188,9 @@ final class SessionManager: ObservableObject {
 
     private func trimIfNeeded() {
         // Remove oldest unpinned sessions until we're within the limit
-        while sessions.count > maxSessions {
+        if sessions.count > maxSessions {
             let unpinnedIndices = sessions.indices.filter { !sessions[$0].isPinned }
-            guard let last = unpinnedIndices.last else { break }
+            guard let last = unpinnedIndices.first else { return }
             sessions.remove(at: last)
         }
     }
