@@ -39,6 +39,7 @@ class GitHubService: ObservableObject {
     func deselectRepo() {
         currentRepo = nil
         selectedBranch = nil
+        stopMonitoringBuildStatus()
         UserDefaults.standard.removeObject(forKey: selectedRepoKey)
         UserDefaults.standard.removeObject(forKey: selectedBranchKey)
     }
@@ -51,6 +52,7 @@ class GitHubService: ObservableObject {
         fileTreeCache.removeAll()
         fileContentCache.removeAll()
         commitsCache.removeAll()
+        monitorBuildStatusChanges()
         // Persist to UserDefaults on a background thread to avoid blocking the main actor
         let repoKey = selectedRepoKey
         let branchKey = selectedBranchKey
@@ -290,6 +292,7 @@ class GitHubService: ObservableObject {
     
     func getBuildStatus() async -> CodeThread.BuildStatus {
         guard let repo = currentRepo else { return .idle }
+        guard isConfigured else { return .idle }
         do {
             let ref = selectedBranch ?? repo.defaultBranch
             let data = try await githubData(for: apiURL("repos", repo.fullName, "actions", "runs", queryItems: [
@@ -301,8 +304,11 @@ class GitHubService: ObservableObject {
             if latest.status != "completed" { return .building(startTime: latest.createdAtDate ?? Date()) }
             if latest.conclusion == "success" { return .success(lastBuild: latest.updatedAtDate ?? Date()) }
             return .failure(errorCount: 1, lastBuild: latest.updatedAtDate ?? Date())
+        } catch let error as GitHubServiceError {
+            print("[GitHubService] getBuildStatus error: \(error.localizedDescription)")
+            return .idle
         } catch {
-            return .failure(errorCount: 1, lastBuild: Date())
+            return .idle
         }
     }
     

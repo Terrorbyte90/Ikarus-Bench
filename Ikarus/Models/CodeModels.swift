@@ -127,3 +127,20 @@ struct RepoSnapshot: Codable {
         let date: String
     }
 }
+
+extension CodeThread.BuildStatus: Equatable {
+    static func == (lhs: CodeThread.BuildStatus, rhs: CodeThread.BuildStatus) -> Bool {
+        switch (lhs, rhs) {
+        case (.idle, .idle):
+            return true
+        case (.building(let a), .building(let b)):
+            return abs(a.timeIntervalSince(b)) < 2
+        case (.success(let a), .success(let b)):
+            return abs(a.timeIntervalSince(b)) < 2
+        case (.failure(let c1, let d1), .failure(let c2, let d2)):
+            return c1 == c2 && abs(d1.timeIntervalSince(d2)) < 2
+        default:
+            return false
+        }
+    }
+}
