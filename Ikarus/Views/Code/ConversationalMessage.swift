@@ -66,7 +66,11 @@ struct ConversationalMessage: View {
     // MARK: - System Message
     @ViewBuilder
     private var systemMessageView: some View {
-        HStack {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color(hex: "BCBCBE"))
+                .frame(width: 2)
+                .padding(.vertical, 1)
             Text(message.content)
                 .font(.system(size: 12, weight: .regular, design: .monospaced))
                 .foregroundColor(Color(hex: "8E8E93"))
@@ -75,8 +79,7 @@ struct ConversationalMessage: View {
             Spacer()
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(Color(hex: "F2F2F2"))
+        .padding(.vertical, 5)
     }
 
     // MARK: - Model Info Footer

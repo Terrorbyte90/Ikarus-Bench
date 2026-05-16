@@ -723,7 +723,7 @@ struct CodeView: View {
                     let result = await LocalModelService.shared.streamResponseWithThinking(
                         prompt: localCodePrompt(agent: agentType, context: codeContext, prompt: prompt),
                         modelId: model.id,
-                        maxTokens: 700,
+                        maxTokens: 2000,
                         onUpdate: { partial in
                             updateCodeMessage(id: assistantMessageId) { message in
                                 message.content = partial.content
@@ -750,8 +750,8 @@ struct CodeView: View {
                     try await openRouter.streamChatCompletion(
                         messages: requestMessages,
                         model: model.openRouterSlug,
-                        temperature: 0.7,
-                        maxTokens: 900,
+                        temperature: temperature(for: agentType),
+                        maxTokens: 4000,
                         thinking: useThinking,
                         onChunk: { chunk in
                             streamedContent += chunk
@@ -906,6 +906,17 @@ struct CodeView: View {
         case .debug: return .debug
         case .plan: return .plan
         case .chat: return .chat
+        }
+    }
+
+    private func temperature(for agent: AgentType) -> Double {
+        switch agent {
+        case .debug:     return 0.2
+        case .coder:     return 0.25
+        case .architect: return 0.4
+        case .plan:      return 0.4
+        case .auto:      return 0.35
+        case .chat:      return 0.6
         }
     }
 
