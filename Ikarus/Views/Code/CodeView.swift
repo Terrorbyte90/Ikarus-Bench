@@ -36,7 +36,6 @@ struct CodeView: View {
     @ObservedObject private var conversationIntelligence = ConversationIntelligence.shared
     @ObservedObject private var architectureIntelligence = ArchitectureIntelligence.shared
     @ObservedObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
-    @ObservedObject private var promptTemplateService = PromptTemplateService.shared
     @ObservedObject private var errorRecoveryManager = ErrorRecoveryManager.shared
     @ObservedObject private var conversationExporter = ConversationExporter.shared
 
@@ -65,7 +64,6 @@ struct CodeView: View {
     @State private var isCloneBranchRunning: Bool = false
     @State private var cloneStatusMessage: String?
     @FocusState private var inputFocused: Bool
-    @State private var suggestedTemplates: [PromptTemplate] = []
 
     // Kontext-cache: nyckel = "owner/repo:branch", värde = (datum, kontext-string)
     @State private var contextCache: [String: (date: Date, context: String)] = [:]
@@ -130,43 +128,10 @@ struct CodeView: View {
                 }
                 .padding(.bottom, codeInputReserveHeight)
 
-                VStack(spacing: 0) {
-                    AgentChipBar(selectedAgent: $selectedAgent) { agent in
-                        if agent != .auto, let model = AIModel.model(by: agent.defaultModel) {
-                            selectedModel = model
-                        }
-                    }
-
-                    // Smart Prompt Templates when input is focused
-                    if inputFocused && !suggestedTemplates.isEmpty {
-                        SmartPromptTemplates(templates: suggestedTemplates) { prompt in
-                            inputText = prompt
-                        }
-                    }
-
-                    inputBar
-                }
-                .padding(.top, 4)
-                .padding(.bottom, codeInputBottomPadding(in: geometry))
+                inputBar
+                    .padding(.bottom, codeInputBottomPadding(in: geometry))
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
-            // Gesture controls: Swipe to change agents
-            // Kräver att draget är övervägande horisontellt för att inte störa vertikal scrollning
-            .gesture(
-                DragGesture()
-                    .onEnded { value in
-                        let h = abs(value.translation.width)
-                        let v = abs(value.translation.height)
-                        guard h > v, h > 50 else { return }
-                        // Accessibility: Haptic feedback vid swipe-bekräftelse (bug #26)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        if value.translation.width > 50 {
-                            swipeAgent(direction: .previous)
-                        } else if value.translation.width < -50 {
-                            swipeAgent(direction: .next)
-                        }
-                    }
-            )
         }
         .sheet(isPresented: $showGitHubSetup) {
             GitHubSetupSheet()
@@ -300,13 +265,6 @@ struct CodeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
             updateKeyboardFrame(notification, forceHidden: true)
-        }
-        .onChange(of: inputFocused) { _, focused in
-            guard focused else { suggestedTemplates = []; return }
-            suggestedTemplates = promptTemplateService.suggestTemplates(
-                for: contextManager.currentContext?.lastChangedFiles.first,
-                agentType: agentType(for: selectedAgent, prompt: "")
-            )
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
     }
@@ -757,31 +715,6 @@ struct CodeView: View {
                 withAnimation { showBuildStatus = true }
             }
         }
-    }
-
-    // MARK: - Gesture Controls: Swipe to switch agents
-    private func swipeAgent(direction: SwipeDirection) {
-        let agents: [AgentMode] = [.auto, .architect, .coder, .debug, .plan, .chat]
-        guard let currentIndex = agents.firstIndex(of: selectedAgent) else { return }
-
-        let nextIndex: Int
-        switch direction {
-        case .previous:
-            nextIndex = currentIndex == 0 ? agents.count - 1 : currentIndex - 1
-        case .next:
-            nextIndex = currentIndex == agents.count - 1 ? 0 : currentIndex + 1
-        }
-
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedAgent = agents[nextIndex]
-            if selectedAgent != .auto, let model = AIModel.model(by: selectedAgent.defaultModel) {
-                selectedModel = model
-            }
-        }
-    }
-
-    private enum SwipeDirection {
-        case previous, next
     }
 
     private func processNextQueuedPrompt() {
