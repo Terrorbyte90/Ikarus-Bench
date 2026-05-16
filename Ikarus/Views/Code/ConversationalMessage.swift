@@ -173,7 +173,10 @@ struct ConversationalMessage: View {
     /// Renders the parsed markdown content conversationally
     @ViewBuilder
     private func contentView(for content: String) -> some View {
-        let parts = content == parsedContent_lastInput ? parsedParts : parseContent(content)
+        // Always use the cached parsedParts (kept in sync by onChange + onAppear).
+        // During streaming, the cache may briefly lag one render cycle — that's fine and
+        // avoids calling the expensive parseContent() on every SwiftUI body re-evaluation.
+        let parts = parsedParts
         VStack(alignment: .leading, spacing: 8) {
             // Track code block index for copied state
             let indexed: [(Int, ContentPart)] = {
@@ -199,7 +202,7 @@ struct ConversationalMessage: View {
                 }
             }
         }
-        .onChange(of: content) { newContent in
+        .onChange(of: content) { _, newContent in
             parsedContent_lastInput = newContent
             parsedParts = parseContent(newContent)
         }

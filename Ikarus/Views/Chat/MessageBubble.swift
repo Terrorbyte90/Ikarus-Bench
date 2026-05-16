@@ -74,6 +74,12 @@ struct MessageBubble: View {
                                 Text(AIModel.model(by: modelId)?.name ?? modelId)
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(textMuted)
+                                if let firstMs = message.firstTokenLatencyMs {
+                                    Text("· \(String(format: "%.1fs", Double(firstMs) / 1000.0))")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundColor(teal.opacity(0.85))
+                                        .accessibilityIdentifier("chat_first_token_latency")
+                                }
                                 if let cost = message.responseCost {
                                     Text("$\(String(format: "%.4f", cost))")
                                         .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -117,7 +123,10 @@ struct MessageBubble: View {
         let active = steps.first(where: { $0.isAnimating }) ?? steps.last
         Group {
             if let step = active {
-                ThinkingIndicatorRow(label: step.title, teal: teal, textPrimary: textPrimary)
+                Text(step.title.isEmpty ? "Tänker..." : step.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(textMuted)
+                    .accessibilityIdentifier("chat_thinking_text")
                     .id(step.title)
                     .transition(.opacity)
             }
@@ -134,7 +143,7 @@ struct MessageBubble: View {
         VStack(alignment: .leading, spacing: 8) {
             contentParts(parts)
         }
-        .onChange(of: content) { newContent in
+        .onChange(of: content) { _, newContent in
             parsedContent_lastInput = newContent
             parsedParts = parseContent(newContent)
         }

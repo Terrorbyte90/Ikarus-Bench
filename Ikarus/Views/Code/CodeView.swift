@@ -60,6 +60,10 @@ struct CodeView: View {
     @State private var isCloneBranchRunning: Bool = false
     @FocusState private var inputFocused: Bool
 
+    // Konversationsgeneration: ökas vid clearConversation() så att orphan Tasks
+    // (som är kvar från en rensad konversation) kan avbryta sig själva tidigt.
+    @State private var conversationGeneration: Int = 0
+
     // Kontext-cache: nyckel = "owner/repo:branch", värde = (datum, kontext-string)
     @State private var contextCache: [String: (date: Date, context: String)] = [:]
 
@@ -102,7 +106,14 @@ struct CodeView: View {
         }
         .onChange(of: showGitHubSetup) { _, isShown in
             if !isShown {
-                github.stopMonitoringBuildStatus()
+                // Stoppa monitorn bara om inget repo är valt — annars fortsätter den köra.
+                // (selectRepo() startar monitorn när ett repo väljs; stänger sheetet utan repo → stopp.)
+                if github.currentRepo == nil {
+                    github.stopMonitoringBuildStatus()
+                } else {
+                    // Refresha byggstatus direkt när sheetet stängs (nytt repo kan ha valts)
+                    refreshBuildStatus()
+                }
             }
         }
         .sheet(isPresented: $showModelSelector) {
@@ -213,6 +224,9 @@ struct CodeView: View {
             switch newStatus {
             case .success, .failure, .building:
                 injectBuildStatusMessage(status: newStatus)
+                // Rensa kontextkachen när byggstatus ändras — annars skickas stale
+                // buildStatusSummary till nästa agentprompt.
+                contextCache.removeAll()
             case .idle:
                 break
             @unknown default:
@@ -578,14 +592,15 @@ struct CodeView: View {
 
     /// Clears conversation and thread with confirmation.
     private func clearConversation() {
-        // Reset isStreaming so the input bar becomes active immediately.
-        // Any in-flight Task will still finish, but updateCodeMessage silently
-        // skips writes once its message ID is no longer in the array.
+        // Öka generationsräknaren — in-flight Tasks kontrollerar detta och avbryter sig
+        // tidigt så att de inte gör onödiga GitHub-anrop eller skriver till messages.
+        conversationGeneration &+= 1
         isStreaming = false
         messages = []
         queuedPrompts = []
         currentThread = nil
         inputText = ""
+        contextCache.removeAll()
         dismissKeyboard()
     }
 
@@ -645,6 +660,8 @@ struct CodeView: View {
         let prompt = queuedPrompts.removeFirst()
         let model = selectedModel
         let agentMode = selectedAgent
+        // Spara generationen vid Task-start — om den ändras (clearConversation) avbryter Tasken sig
+        let myGeneration = conversationGeneration
         let userMsg = Message(
             id: UUID().uuidString,
             role: .user,
@@ -690,6 +707,14 @@ struct CodeView: View {
                     message.isStreaming = true
                 }
                 let codeContext = await buildCodeContext(for: agentType, prompt: prompt)
+
+                // Generationscheck: om konversationen rensades under GitHub-hämtningen avbryter vi här.
+                // updateCodeMessage hoppar tyst om ID saknas, men vi undviker onödiga API-anrop.
+                guard conversationGeneration == myGeneration else {
+                    isStreaming = false
+                    return
+                }
+
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = initialAgentSteps(agent: agentType, context: codeContext)
                     message.isStreaming = true
@@ -762,6 +787,7 @@ struct CodeView: View {
                         }
                     }
                 }
+                // Hämta finalMsg EFTER att parsed.content skrivits — annars loggas oparsad content.
                 let finalMsg = messages.first(where: { $0.id == assistantMessageId })
                 updateCodeMessage(id: assistantMessageId) { message in
                     message.thinkingSteps = completeThinking(message.thinkingSteps)
@@ -992,8 +1018,10 @@ struct CodeView: View {
 
         let branch = github.selectedBranch ?? repo.selectedBranch ?? repo.defaultBranch
 
-        // Opt #9: Kontextkache med TTL — undvik redundanta GitHub-anrop per prompt
-        let cacheKey = "\(repo.fullName):\(branch)"
+        // Opt #9: Kontextkache med TTL — undvik redundanta GitHub-anrop per prompt.
+        // Cachekey inkluderar agenttypen eftersom kontexten innehåller "Vald agent: X".
+        // Utan agenttyp i nyckeln kan Coder och Debug dela samma cachat kontext med fel agentnamn.
+        let cacheKey = "\(repo.fullName):\(branch):\(agent.rawValue)"
         if let cached = contextCache[cacheKey],
            Date().timeIntervalSince(cached.date) < CodeTokens.contextCacheTTL {
             // Cachat resultat är fortfarande färskt — returnera direkt
@@ -1420,6 +1448,7 @@ struct CodeView: View {
         case .building: return "building"
         case .success:  return "success"
         case .failure:  return "failure"
+        @unknown default: return "unknown"
         }
     }
 

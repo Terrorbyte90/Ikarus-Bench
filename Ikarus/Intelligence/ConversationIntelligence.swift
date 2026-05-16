@@ -108,8 +108,8 @@ final class ConversationIntelligence: ObservableObject {
         guard var session = activeSession else { return }
 
         if let idx = session.messages.firstIndex(where: { $0.id == messageId }) {
-            var msg = session.messages[idx]
-            var newMsg = ConversationMessage(
+            let msg = session.messages[idx]
+            session.messages[idx] = ConversationMessage(
                 id: msg.id,
                 content: msg.content,
                 agent: msg.agent,
@@ -117,7 +117,6 @@ final class ConversationIntelligence: ObservableObject {
                 context: msg.context,
                 feedback: feedback
             )
-            session.messages[idx] = newMsg
             activeSession = session
         }
     }
