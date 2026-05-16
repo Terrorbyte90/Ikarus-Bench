@@ -223,7 +223,7 @@ struct CodeView: View {
     }
 
     private var codeInputReserveHeight: CGFloat {
-        inputFocused ? 150 : 162
+        inputFocused ? 100 : 110
     }
 
     private func codeInputBottomPadding(in geometry: GeometryProxy) -> CGFloat {
@@ -625,6 +625,20 @@ struct CodeView: View {
     private func processNextQueuedPrompt() {
         // Race condition guard: kolla isStreaming FÖRE vi tar från kön
         guard !isStreaming, !queuedPrompts.isEmpty else { return }
+
+        // OpenRouter config guard — ge direkt feedback i chatten istället för att hänga
+        guard openRouter.isConfigured else {
+            let prompt = queuedPrompts.removeFirst()
+            let userMsg = Message(id: UUID().uuidString, role: .user, content: prompt, timestamp: Date())
+            withAnimation { messages.append(userMsg) }
+            let cfgMsg = Message(id: UUID().uuidString, role: .system,
+                                 content: "⚠ Ingen API-nyckel — lägg till OpenRouter-nyckel i Inställningar.",
+                                 timestamp: Date())
+            withAnimation { messages.append(cfgMsg) }
+            processNextQueuedPrompt()
+            return
+        }
+
         // Sätt isStreaming direkt för att förhindra dubbla anrop om processNextQueuedPrompt
         // anropas igen innan Task börjar köra
         isStreaming = true
@@ -730,7 +744,10 @@ struct CodeView: View {
                         },
                         onComplete: { usage in capturedUsage = usage }
                     )
-                    let finalContent = messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContent
+                    let rawFinal = messages.first(where: { $0.id == assistantMessageId })?.content ?? streamedContent
+                    let finalContent = rawFinal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "*(Inget svar från modellen — kontrollera API-nyckel och modell-ID.)*"
+                        : rawFinal
                     let parsed = LocalResponseSanitizer.parse(finalContent)
                     updateCodeMessage(id: assistantMessageId) { message in
                         message.content = parsed.content
