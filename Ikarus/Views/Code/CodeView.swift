@@ -49,6 +49,7 @@ struct CodeView: View {
     @State private var showGitHubSetup: Bool = false
     @State private var showModelSelector: Bool = false
     @State private var buildStatus: CodeThread.BuildStatus = .idle
+    @State private var previousBuildStatus: CodeThread.BuildStatus = .idle
     @State private var keyboardFrame: CGRect = .zero
     @State private var queuedPrompts: [String] = []
     @State private var lastBuildRefresh: Date = .distantPast
@@ -206,6 +207,18 @@ struct CodeView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
             updateKeyboardFrame(notification, forceHidden: true)
+        }
+        .onChange(of: buildStatus) { oldStatus, newStatus in
+            guard oldStatus != newStatus else { return }
+            switch newStatus {
+            case .success, .failure, .building:
+                injectBuildStatusMessage(status: newStatus)
+            case .idle:
+                break
+            @unknown default:
+                break
+            }
+            previousBuildStatus = newStatus
         }
     }
 
@@ -519,6 +532,32 @@ struct CodeView: View {
     }
 
     // MARK: - Actions
+
+    private func injectBuildStatusMessage(status: CodeThread.BuildStatus) {
+        let content: String
+        switch status {
+        case .success(let date):
+            let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+            content = "✓ Bygget lyckades (\(ago))"
+        case .failure(let count, let date):
+            let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+            content = "⚑ Bygget misslyckades — \(count) fel (\(ago))"
+        case .building:
+            content = "⟳ Bygger..."
+        case .idle:
+            return
+        @unknown default:
+            return
+        }
+        let systemMsg = Message(
+            id: UUID().uuidString,
+            role: .system,
+            content: content,
+            timestamp: Date()
+        )
+        withAnimation { messages.append(systemMsg) }
+    }
+
     private func sendMessage() {
         let prompt = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
