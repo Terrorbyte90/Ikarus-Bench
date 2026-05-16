@@ -20,7 +20,9 @@ struct ConversationalMessage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if message.role == .user {
+            if message.role == .system {
+                systemMessageView
+            } else if message.role == .user {
                 // User message: conversational text on the right
                 HStack(spacing: 12) {
                     Spacer()
@@ -59,6 +61,22 @@ struct ConversationalMessage: View {
                 .padding(.vertical, 8)
             }
         }
+    }
+
+    // MARK: - System Message
+    @ViewBuilder
+    private var systemMessageView: some View {
+        HStack {
+            Text(message.content)
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundColor(Color(hex: "8E8E93"))
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(Color(hex: "F2F2F2"))
     }
 
     // MARK: - Model Info Footer
@@ -331,7 +349,7 @@ struct ConversationalMessage: View {
                     .font(.system(size: level == 0 ? 16 : 14, weight: .medium))
                     .foregroundColor(textPrimary)
                     .frame(width: 10, alignment: .center)
-                Text(text)
+                Text(inlineAttributed(text))
                     .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
                     .lineSpacing(5)
@@ -346,7 +364,7 @@ struct ConversationalMessage: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(checked ? teal : textFaint)
                     .frame(width: 16, alignment: .center)
-                Text(text)
+                Text(inlineAttributed(text))
                     .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
                     .lineSpacing(5)
@@ -361,7 +379,7 @@ struct ConversationalMessage: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(textPrimary)
                     .frame(width: 22, alignment: .trailing)
-                Text(text)
+                Text(inlineAttributed(text))
                     .font(.system(size: 16, weight: .regular))
                     .foregroundColor(textPrimary)
                     .lineSpacing(5)
@@ -373,7 +391,7 @@ struct ConversationalMessage: View {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(teal.opacity(0.4))
                     .frame(width: 3)
-                Text(text)
+                Text(inlineAttributed(text))
                     .font(.system(size: 15, weight: .regular))
                     .foregroundColor(textPrimary.opacity(0.8))
                     .lineSpacing(5)
@@ -383,13 +401,48 @@ struct ConversationalMessage: View {
             .padding(.vertical, 2)
             .padding(.leading, 2)
         case .paragraph(let text):
-            Text(text)
+            Text(inlineAttributed(text))
                 .font(.system(size: 16, weight: .regular))
                 .foregroundColor(textPrimary)
                 .lineSpacing(5)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func inlineAttributed(_ raw: String) -> AttributedString {
+        guard let regex = try? NSRegularExpression(pattern: "\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|`([^`]+)`") else {
+            return AttributedString(raw)
+        }
+        let matches = regex.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
+        guard !matches.isEmpty else { return AttributedString(raw) }
+        var result = AttributedString()
+        var cursor = raw.startIndex
+        for match in matches {
+            guard let matchRange = Range(match.range, in: raw) else { continue }
+            if cursor < matchRange.lowerBound {
+                result.append(AttributedString(String(raw[cursor..<matchRange.lowerBound])))
+            }
+            if match.range(at: 1).location != NSNotFound, let r = Range(match.range(at: 1), in: raw) {
+                var part = AttributedString(String(raw[r]))
+                part.font = Font.system(size: 16, weight: .bold)
+                result.append(part)
+            } else if match.range(at: 2).location != NSNotFound, let r = Range(match.range(at: 2), in: raw) {
+                var part = AttributedString(String(raw[r]))
+                part.font = Font.system(size: 16, weight: .regular).italic()
+                result.append(part)
+            } else if match.range(at: 3).location != NSNotFound, let r = Range(match.range(at: 3), in: raw) {
+                var part = AttributedString(String(raw[r]))
+                part.font = Font.system(size: 14, design: .monospaced)
+                part.foregroundColor = teal
+                result.append(part)
+            }
+            cursor = matchRange.upperBound
+        }
+        if cursor < raw.endIndex {
+            result.append(AttributedString(String(raw[cursor...])))
+        }
+        return result
     }
 
     private func headingSize(_ level: Int) -> CGFloat {
