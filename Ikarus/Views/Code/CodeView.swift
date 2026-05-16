@@ -34,15 +34,12 @@ struct CodeView: View {
     @ObservedObject private var contextManager = CodeContextManager.shared
     @ObservedObject private var conversationMemory = ConversationMemory.shared
     @ObservedObject private var conversationIntelligence = ConversationIntelligence.shared
-    @ObservedObject private var architectureIntelligence = ArchitectureIntelligence.shared
     @ObservedObject private var adaptivePersonality = AdaptiveAgentPersonality.shared
     @ObservedObject private var errorRecoveryManager = ErrorRecoveryManager.shared
     @ObservedObject private var conversationExporter = ConversationExporter.shared
 
     @State private var selectedAgent: AgentMode = .auto
-    @State private var showConversationInsights = false
     @State private var showExportOptions = false
-    @State private var exportFormat: ConversationExporter.ExportFormat = .markdown
     @State private var routedAgent: AgentType?
     @State private var selectedModel: AIModel = AIModel.model(by: "qwen3.6-plus") ?? .defaultModel
     @State private var inputText: String = ""
@@ -52,8 +49,6 @@ struct CodeView: View {
     @State private var showGitHubSetup: Bool = false
     @State private var showModelSelector: Bool = false
     @State private var buildStatus: CodeThread.BuildStatus = .idle
-    @State private var showBuildStatus: Bool = false
-    @State private var githubError: String?
     @State private var keyboardFrame: CGRect = .zero
     @State private var queuedPrompts: [String] = []
     @State private var lastBuildRefresh: Date = .distantPast
@@ -62,7 +57,6 @@ struct CodeView: View {
     @State private var showCloneBranchAlert: Bool = false
     @State private var cloneBranchName: String = ""
     @State private var isCloneBranchRunning: Bool = false
-    @State private var cloneStatusMessage: String?
     @FocusState private var inputFocused: Bool
 
     // Kontext-cache: nyckel = "owner/repo:branch", värde = (datum, kontext-string)
@@ -87,37 +81,6 @@ struct CodeView: View {
 
                 VStack(spacing: 0) {
                     navBar
-
-                    // Build status (kollapsar om inaktiv)
-                    if showBuildStatus {
-                        VStack(alignment: .leading, spacing: 8) {
-                            BuildStatusView(buildStatus: buildStatus, expanded: true)
-                            if let githubError {
-                                Text(githubError)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(CodeTokens.errorRed)
-                                    .padding(.horizontal, 12)
-                                    .padding(.bottom, 8)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-
-                    // Branch-klon-status
-                    if let msg = cloneStatusMessage {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 12))
-                            Text(msg)
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundColor(CodeTokens.successGreen)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
 
                     // Meddelandeflöde
                     if messages.isEmpty {
@@ -145,28 +108,6 @@ struct CodeView: View {
             ModelSelectorSheet(selectedModel: $selectedModel, availableModels: AIModel.allModels)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showConversationInsights) {
-            NavigationView {
-                VStack {
-                    ConversationInsightsPanel(
-                        conversationIntelligence: conversationIntelligence,
-                        adaptivePersonality: adaptivePersonality
-                    )
-                    .padding()
-
-                    Spacer()
-                }
-                .navigationTitle("Conversation Insights")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Done") {
-                            showConversationInsights = false
-                        }
-                    }
-                }
-            }
         }
         .sheet(isPresented: $showExportOptions) {
             NavigationView {
@@ -266,7 +207,6 @@ struct CodeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
             updateKeyboardFrame(notification, forceHidden: true)
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: showBuildStatus)
     }
 
     private var codeInputReserveHeight: CGFloat {
@@ -298,37 +238,14 @@ struct CodeView: View {
 
     // MARK: - Nav Bar
     private var navBar: some View {
-        HStack(spacing: 12) {
-            Button { showModelSelector = true } label: {
-                HStack(spacing: 7) {
-                    ModelIconView(model: selectedModel, size: 24)
-                    Text(selectedModel.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                }
-                .foregroundColor(textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(Color.white)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.04), radius: 4, x: 0, y: 1)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Välj AI-modell: \(selectedModel.name)")
-
-            // GitHub-knapp: visar tydlig grön indikator när repo är kopplat (bug #17)
+        HStack(spacing: 10) {
             Button {
                 showGitHubSetup = true
             } label: {
                 HStack(spacing: 6) {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: github.currentRepo == nil ? "folder.badge.plus" : "arrow.branch")
-                            .font(.system(size: 12))
-                        // Grön prick som bekräftar att repo är aktivt
+                            .font(.system(size: 13))
                         if github.currentRepo != nil {
                             Circle()
                                 .fill(CodeTokens.successGreen)
@@ -342,119 +259,33 @@ struct CodeView: View {
                         .minimumScaleFactor(0.75)
                 }
                 .foregroundColor(github.currentRepo == nil ? textMuted : teal)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
                 .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    Capsule()
                         .fill(github.currentRepo == nil ? Color(hex: "E8E7E3") : teal.opacity(0.10))
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(github.currentRepo == nil ? "Koppla GitHub-repo" : "GitHub: \(repoLabel). Tryck för att ändra")
+            .accessibilityLabel(github.currentRepo == nil ? "Koppla GitHub-repo" : "GitHub: \(repoLabel)")
+
+            Spacer()
 
             Button {
-                guard github.currentRepo != nil else {
-                    githubError = "Välj ett repo innan du klonar en branch."
-                    withAnimation { showBuildStatus = true }
-                    return
-                }
-                cloneBranchName = ""
-                showCloneBranchAlert = true
-            } label: {
-                ZStack {
-                    Image(systemName: "arrow.branch")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(github.currentRepo == nil ? textFaint : teal)
-                    if isCloneBranchRunning {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: teal))
-                            .scaleEffect(0.6)
-                    }
-                }
-                .frame(width: 32, height: 32)
-                .background(Color.white)
-                .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(github.currentRepo == nil || isCloneBranchRunning)
-            .accessibilityLabel("Klona aktiv branch till ny branch")
-
-            Button {
-                showConversationInsights.toggle()
-            } label: {
-                Image(systemName: "brain.head.profile")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(teal)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white)
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel("Visa konversationsinsikter")
-
-            Button {
-                showExportOptions.toggle()
-            } label: {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(teal)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white)
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel("Exportera konversation")
-
-            // Clear conversation button with confirmation (intelligence layer UI enhancement)
-            Button {
-                // Show confirmation alert before clearing
-                if !messages.isEmpty {
-                    showClearConfirmation = true
-                }
+                if !messages.isEmpty { showClearConfirmation = true }
             } label: {
                 Image(systemName: "trash.circle")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(!messages.isEmpty ? CodeTokens.errorRed : textFaint)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundColor(!messages.isEmpty ? CodeTokens.errorRed.opacity(0.7) : textFaint)
                     .frame(width: 32, height: 32)
-                    .background(Color.white)
-                    .clipShape(Circle())
             }
+            .buttonStyle(.plain)
             .disabled(messages.isEmpty)
             .accessibilityLabel("Rensa konversation")
-
-            // Build status-knapp med tooltip (bug #16)
-            Button {
-                handleBuildStatusTap()
-            } label: {
-                buildStatusIconView
-            }
-            .help(buildStatusTooltip)
-            .accessibilityLabel(buildStatusAccessibilityLabel)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-        .padding(.bottom, 10)
-    }
-
-    // Beräknar om build pågår just nu (bug #25)
-    private var isBuildInProgress: Bool {
-        if case .building = buildStatus { return true }
-        return false
-    }
-
-    // Mjuk build-statusikon som undviker snabb blinkning (bug #25)
-    private var buildStatusIconView: some View {
-        Image(systemName: buildStatusIcon)
-            .font(.system(size: 17))
-            .foregroundColor(buildStatusColor)
-            .frame(width: 32, height: 32)
-            .background(Color.white)
-            .clipShape(Circle())
-            .opacity(isBuildInProgress ? 0.7 : 1.0)
-            .animation(
-                isBuildInProgress
-                    ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true)
-                    : .default,
-                value: isBuildInProgress
-            )
+        .padding(.bottom, 8)
     }
 
     // MARK: - Empty State
@@ -578,7 +409,7 @@ struct CodeView: View {
                         .accessibilityLabel("\(queuedPrompts.count) meddelanden i kö")
                 }
 
-                Button { showBuildStatus.toggle() } label: {
+                Button { handleBuildStatusTap() } label: {
                     Image(systemName: buildStatusIcon)
                         .font(.system(size: 15))
                         .foregroundColor(buildStatusColor)
@@ -703,16 +534,21 @@ struct CodeView: View {
             do {
                 try await github.createBranch(named: name, from: source)
                 contextCache.removeAll()
-                withAnimation {
-                    cloneStatusMessage = "Branch \"\(name)\" skapad och aktiv"
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
-                    withAnimation { cloneStatusMessage = nil }
-                }
+                let successMsg = Message(
+                    id: UUID().uuidString,
+                    role: .system,
+                    content: "✓ Branch \"\(name)\" skapad och aktiv",
+                    timestamp: Date()
+                )
+                withAnimation { messages.append(successMsg) }
             } catch {
-                githubError = "Kunde inte skapa branch: \(error.localizedDescription)"
-                withAnimation { showBuildStatus = true }
+                let errMsg = Message(
+                    id: UUID().uuidString,
+                    role: .system,
+                    content: "⚠ Kunde inte skapa branch: \(error.localizedDescription)",
+                    timestamp: Date()
+                )
+                withAnimation { messages.append(errMsg) }
             }
         }
     }
@@ -1406,7 +1242,6 @@ struct CodeView: View {
         lastBuildRefresh = now
         Task { @MainActor in
             buildStatus = await github.getBuildStatus()
-            githubError = nil
         }
     }
 
@@ -1443,24 +1278,24 @@ struct CodeView: View {
 
     private func handleBuildStatusTap() {
         guard github.currentRepo != nil else {
-            githubError = "Välj ett GitHub-repo först."
-            withAnimation { showBuildStatus = true }
+            let msg = Message(id: UUID().uuidString, role: .system,
+                              content: "⚠ Välj ett GitHub-repo för att trigga bygget.", timestamp: Date())
+            withAnimation { messages.append(msg) }
             return
         }
-        // Guard mot dubbla build-triggers om knappen trycks snabbt två gånger.
         guard !isBuildTriggering else { return }
         isBuildTriggering = true
 
         Task { @MainActor in
             defer { isBuildTriggering = false }
-            withAnimation { showBuildStatus = true }
-            githubError = nil
             do {
                 buildStatus = try await github.triggerBuild()
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 buildStatus = await github.getBuildStatus()
             } catch {
-                githubError = error.localizedDescription
+                let errMsg = Message(id: UUID().uuidString, role: .system,
+                                     content: "⚠ Byggfel: \(error.localizedDescription)", timestamp: Date())
+                withAnimation { messages.append(errMsg) }
                 buildStatus = .failure(errorCount: 1, lastBuild: Date())
             }
         }
