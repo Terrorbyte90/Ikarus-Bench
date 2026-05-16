@@ -221,13 +221,14 @@ struct CodeView: View {
         }
         .onChange(of: buildStatus) { oldStatus, newStatus in
             guard oldStatus != newStatus else { return }
+            // Rensa kontextkachen vid alla statusändringar — annars skickas stale
+            // buildStatusSummary till nästa agentprompt.
+            contextCache.removeAll()
             switch newStatus {
-            case .success, .failure, .building:
+            case .success, .failure:
+                // Injicera bara slutresultatet — .building visas bara via build-ikonen i inputbaren.
                 injectBuildStatusMessage(status: newStatus)
-                // Rensa kontextkachen när byggstatus ändras — annars skickas stale
-                // buildStatusSummary till nästa agentprompt.
-                contextCache.removeAll()
-            case .idle:
+            case .building, .idle:
                 break
             @unknown default:
                 break
@@ -549,18 +550,14 @@ struct CodeView: View {
 
     private func injectBuildStatusMessage(status: CodeThread.BuildStatus) {
         let content: String
+        let formatter = RelativeDateTimeFormatter()
         switch status {
         case .success(let date):
-            let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
-            content = "✓ Bygget lyckades (\(ago))"
+            content = "✓ Bygget lyckades \(formatter.localizedString(for: date, relativeTo: Date()))"
         case .failure(let count, let date):
-            let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
-            content = "⚑ Bygget misslyckades — \(count) fel (\(ago))"
-        case .building:
-            content = "⟳ Bygger..."
-        case .idle:
-            return
-        @unknown default:
+            let plural = count == 1 ? "fel" : "fel"
+            content = "✗ Bygget misslyckades — \(count) \(plural) \(formatter.localizedString(for: date, relativeTo: Date()))"
+        default:
             return
         }
         let systemMsg = Message(
