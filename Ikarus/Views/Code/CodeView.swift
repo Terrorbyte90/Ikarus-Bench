@@ -370,16 +370,46 @@ struct CodeView: View {
                 }
 
             HStack(spacing: 7) {
-                // Konsekvent mappikon i input-bar (bug #23)
-                Button { showGitHubSetup = true } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color(hex: "3A3A3C"))
-                        .frame(width: 32, height: 32)
-                        .background(CodeTokens.inputBg)
-                        .clipShape(Circle())
+                Menu {
+                    Button {
+                        showModelSelector = true
+                    } label: {
+                        Label("Byt modell — \(selectedModel.name)", systemImage: "cpu")
+                    }
+                    Button {
+                        guard github.currentRepo != nil else { return }
+                        cloneBranchName = ""
+                        showCloneBranchAlert = true
+                    } label: {
+                        Label("Klona branch", systemImage: "arrow.branch")
+                    }
+                    .disabled(github.currentRepo == nil)
+                    Divider()
+                    Button {
+                        showExportOptions = true
+                    } label: {
+                        Label("Dela konversation", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(messages.isEmpty)
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: github.currentRepo == nil ? "folder.badge.plus" : "folder.fill.badge.person.crop")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(github.currentRepo == nil ? Color(hex: "3A3A3C") : teal)
+                            .frame(width: 32, height: 32)
+                            .background(CodeTokens.inputBg)
+                            .clipShape(Circle())
+                        if github.currentRepo != nil {
+                            Circle()
+                                .fill(CodeTokens.successGreen)
+                                .frame(width: 8, height: 8)
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+                } primaryAction: {
+                    showGitHubSetup = true
                 }
-                .accessibilityLabel("Koppla GitHub-repo")
+                .accessibilityLabel("GitHub-åtgärder")
 
                 HStack(spacing: 5) {
                     Image(systemName: activeAgentIcon)
